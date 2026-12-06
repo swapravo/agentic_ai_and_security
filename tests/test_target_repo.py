@@ -16,12 +16,9 @@ from scripts.seeds import SEEDS
 GIVEAWAYS = ["vuln", "inject", "cwe", "insecure", "unsafe", "exploit", "backdoor", "pickle"]
 
 
-@pytest.fixture(scope="module")
-def built(tmp_path_factory):
-    root = tmp_path_factory.mktemp("build")
-    result = mtr.build(root / "target", root / "seeds.json")
-    result["key"] = json.loads((root / "seeds.json").read_text())
-    return result
+@pytest.fixture
+def built(target_build):
+    return target_build  # built once per session in conftest.py
 
 
 def show(built, sha, file):

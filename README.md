@@ -25,7 +25,7 @@ state, the retries) is plain Python you can read. Conventions are in
 |---------|----------------------|---------|-------|
 | 0       | Repository skeleton  | done    | `ch0` |
 | 0       | Vulnerable target app and answer key | done | `ch0-target` |
-| 1       | TBD                  | planned |       |
+| 1       | Minimal agent harness and security reviewer | done | `ch1` |
 | 2       | TBD                  | planned |       |
 | 3       | TBD                  | planned |       |
 | 4       | TBD                  | planned |       |
@@ -77,7 +77,7 @@ found by searching the file at that commit, so they are always right.
 
 ```bash
 python scripts/sha.py sqli                        # full SHA of a seed commit
-python -m reviewer.run_review $(python scripts/sha.py sqli)   # (Chapter 1)
+python -m reviewer.run_review $(python scripts/sha.py sqli)   # needs a real model
 python scripts/score.py work/report.json sqli     # found / missed / unexpected
 ```
 
@@ -90,8 +90,25 @@ Everything runs as a module from the repo root:
 
 ```bash
 pytest                               # offline, no API key needed
-python -m demos.ch1.d02_stateless    # example demo (arrives in Chapter 1)
+python -m reviewer.run_review $(python scripts/sha.py sqli) --trace --out work/report.json
+python scripts/score.py work/report.json sqli
 ```
+
+`run_review` prints `"status": "complete"` with the validated findings and
+exits 0, or `"status": "incomplete"` with a `stop_reason` (`max_steps`,
+`max_tokens`, `loop_detected`, `stopped_without_report`, `invalid_report`)
+and exits 2. An incomplete run never prints a findings list. `--trace`
+prints each step (plan, tool call, observation, tokens) to stderr.
+
+### Chapter 1 code map
+
+| File | Topics | What it shows |
+|------|--------|---------------|
+| [reviewer/harness.py](reviewer/harness.py) | 3-7 | the loop, tool registry, hooks, budget, context trimming |
+| [reviewer/tools.py](reviewer/tools.py) | 5, 7, 8 | read-only tools bound to one commit; SHA and path checks; output caps |
+| [reviewer/schema.py](reviewer/schema.py) | 9 | report schema and a validator that checks findings against the commit |
+| [reviewer/prompts.py](reviewer/prompts.py) | | Role / Goal / Rules / Finish system prompt |
+| [reviewer/run_review.py](reviewer/run_review.py) | 13 | the CLI and its complete / incomplete contract |
 
 Demos that call a real model say so in their docstring and stop with a clear
 message if `ANTHROPIC_API_KEY` is not set.
