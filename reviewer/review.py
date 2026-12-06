@@ -57,10 +57,17 @@ def run_full_review(commit: str, trace: bool = False, options: RunOptions | None
         used += result["tokens"]
         results.append(result)
 
+    return finish_review(commit, plan, results, options.repo, ceiling, trace)
+
+
+def finish_review(commit: str, plan: dict, results: list[dict], repo: Path | None = None,
+                  ceiling: int = REVIEW_TOKEN_CEILING, trace: bool = False) -> dict:
+    """Verify, merge and report. Shared with the Temporal verify_and_merge activity."""
+    used = plan["tokens"] + sum(r["tokens"] for r in results)
     found = [{**f, "source": r["specialist"]} for r in results if r["report"]
              for f in r["report"]["findings"]]
     log(trace, f"== VERIFY: {len(found)} finding(s)")
-    confirmed, needs_human, rejected = verify(found, commit, options.repo,
+    confirmed, needs_human, rejected = verify(found, commit, repo,
                                               max_tokens=max(ceiling - used, 0))
     used += sum(f["verification"]["tokens"] for f in confirmed + needs_human + rejected)
     merged = merge([{**f, "status": "confirmed"} for f in confirmed] +

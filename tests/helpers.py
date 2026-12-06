@@ -27,13 +27,17 @@ def report(commit, *findings):
     return {"commit": commit, "summary": "Review summary.", "findings": list(findings)}
 
 
-def bad_request(message):
-    """An anthropic.BadRequestError, built the way the installed SDK expects."""
+def api_error(cls_name, message, status=400):
+    """An anthropic API error (e.g. "AuthenticationError"), built the way the installed SDK expects."""
     import importlib
     import importlib.util
 
     import anthropic
 
     http = importlib.import_module("httpx2" if importlib.util.find_spec("httpx2") else "httpx")
-    response = http.Response(400, request=http.Request("POST", "https://api.invalid/v1/messages"))
-    return anthropic.BadRequestError(message, response=response, body=None)
+    response = http.Response(status, request=http.Request("POST", "https://api.invalid/v1/messages"))
+    return getattr(anthropic, cls_name)(message, response=response, body=None)
+
+
+def bad_request(message):
+    return api_error("BadRequestError", message, 400)

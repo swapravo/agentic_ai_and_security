@@ -28,7 +28,7 @@ state, the retries) is plain Python you can read. Conventions are in
 | 1       | Minimal agent harness and security reviewer | done | `ch1` |
 | 1       | Chapter 1 demos ([demos/ch1](demos/ch1/README.md)) | done | `ch1-demos` |
 | 2       | Multi-agent review: planner, specialists, verifier, merge ([demos](demos/ch2/README.md)) | done | `ch2` |
-| 3       | TBD                  | planned |       |
+| 3       | Durable review with Temporal ([lab](docs/ch3_lab.md), [demos](demos/ch3/README.md)) | done | `ch3` |
 | 4       | TBD                  | planned |       |
 | 5       | TBD                  | planned |       |
 | 6       | TBD                  | planned |       |
@@ -139,3 +139,27 @@ found under `partial_findings`. One token ceiling covers the whole review.
 | [reviewer/review.py](reviewer/review.py) | 22 | orchestration, review token ceiling, `--break` switches |
 | [reviewer/harness.py](reviewer/harness.py) | 24 | cycle detection; context guard ending in `context_overflow` |
 | [policies/policy.md](policies/policy.md) | | the fictional data-handling policy the compliance specialist cites |
+
+### Chapter 3: a durable review with Temporal
+
+The same review as a Temporal workflow: planning, specialists in parallel,
+then verify and merge, each step an activity with retries. High or critical
+findings wait for a human decision (`block` or `accept_risk`). If nobody
+answers in time, the review is blocked. Follow [docs/ch3_lab.md](docs/ch3_lab.md).
+
+```bash
+temporal server start-dev                                    # terminal 1
+python -m reviewer.temporal.worker                           # terminal 2
+python -m reviewer.temporal.start $(python scripts/sha.py pii_log) --approval-timeout 2m   # terminal 3
+python -m reviewer.temporal.status $(python scripts/sha.py pii_log)
+python -m reviewer.temporal.signal $(python scripts/sha.py pii_log) block --by you --note "why"
+```
+
+| File | Topics | What it shows |
+|------|--------|---------------|
+| [reviewer/temporal/activities.py](reviewer/temporal/activities.py) | 27, 29, 30 | activities, heartbeats, SDK retries off, non-retryable errors, `FAKE_RATE_LIMITS` lab aid |
+| [reviewer/temporal/workflow.py](reviewer/temporal/workflow.py) | 27, 28, 31, 34 | deterministic workflow, retry policy, parallel specialists, approval signal and query |
+| [reviewer/temporal/worker.py](reviewer/temporal/worker.py), [start.py](reviewer/temporal/start.py), [signal.py](reviewer/temporal/signal.py), [status.py](reviewer/temporal/status.py) | | worker and command-line clients |
+
+Tests marked `temporal` use Temporal's time-skipping test server, which the
+SDK downloads on first use. Skip them with `pytest -m "not temporal"`.

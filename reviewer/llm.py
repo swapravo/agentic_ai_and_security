@@ -31,6 +31,15 @@ ROLE_ENV_VARS = {
 # Test hook: when set, get_client() returns this instead of a real client.
 _override_client: Any | None = None
 
+# Chapter 3: Temporal activities set this to 0 so Temporal is the only retry
+# layer. None keeps the SDK's own default.
+_default_max_retries: int | None = None
+
+
+def set_default_max_retries(max_retries: int | None) -> None:
+    global _default_max_retries
+    _default_max_retries = max_retries
+
 
 def set_client(client: Any) -> None:
     """Make get_client() return `client` (used by tests with FakeClient)."""
@@ -58,6 +67,8 @@ def get_client(max_retries: int | None = None) -> Any:
     # to construct anything.
     import anthropic
 
+    if max_retries is None:
+        max_retries = _default_max_retries
     if max_retries is None:
         return anthropic.Anthropic()
     return anthropic.Anthropic(max_retries=max_retries)

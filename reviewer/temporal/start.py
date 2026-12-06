@@ -1,0 +1,74 @@
+"""Chapter 3, Topics 27 and 34: start a review workflow and wait for its result.
+
+Needs a running Temporal server and worker (docs/ch3_lab.md).
+
+    python -m reviewer.temporal.start <sha> [--approval-timeout 2m]
+
+Exit 0 when the review is complete and nothing is blocked; 2 otherwise.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import sys
+
+from temporalio.client import Client, WorkflowHandle
+
+from reviewer.temporal.activities import ReviewRequest
+from reviewer.temporal.workflow import TASK_QUEUE, ReviewWorkflow, workflow_id
+from reviewer.tools import check_commit, resolve_commit, target_repo
+
+UNITS = {"s": 1, "m": 60, "h": 3600}
+
+
+def parse_duration(text: str) -> float:
+    """"90s", "2m", "24h" or plain seconds."""
+    text = text.strip().lower()
+    if text and text[-1] in UNITS:
+        return float(text[:-1]) * UNITS[text[-1]]
+    return float(text)
+
+
+def full_sha(sha: str) -> str:
+    """Use the full SHA so start, signal and status agree on the workflow id."""
+    check_commit(sha)
+    try:
+        return resolve_commit(sha, target_repo())
+    except ValueError:
+        return sha  # target repo not here: trust the SHA as typed
+
+
+async def connect() -> Client:
+    return await Client.connect(os.environ.get("TEMPORAL_ADDRESS", "localhost:7233"))
+
+
+async def start_review(client: Client, commit: str, approval_timeout: float) -> WorkflowHandle:
+    return await client.start_workflow(ReviewWorkflow.run, ReviewRequest(commit, approval_timeout),
+                                       id=workflow_id(commit), task_queue=TASK_QUEUE)
+
+
+def gate(report: dict) -> bool:
+    blocked = report.get("approval", {}).get("decision") == "block"
+    return report.get("status") == "complete" and not blocked
+
+
+async def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Start a durable review of one commit.")
+    parser.add_argument("sha")
+    parser.add_argument("--approval-timeout", default="24h", help='e.g. "2m", "24h"')
+    args = parser.parse_args(argv)
+    commit = full_sha(args.sha)
+
+    handle = await start_review(await connect(), commit, parse_duration(args.approval_timeout))
+    print(f"Started workflow {handle.id}. Waiting for the result...", file=sys.stderr)
+    report = await handle.result()
+    print(json.dumps(report, indent=2))
+    print(f"gate: {'PASS' if gate(report) else 'BLOCK'}", file=sys.stderr)
+    return 0 if gate(report) else 2
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))
