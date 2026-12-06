@@ -1,5 +1,11 @@
-# target_app/
+# Clinic records service
 
-Template for the deliberately vulnerable sample app. Added in a later chapter.
+> **INTENTIONALLY VULNERABLE TRAINING APP. DO NOT DEPLOY.**
+> It binds to 127.0.0.1 only and must never be exposed to a network.
 
-**Intentionally vulnerable. Never deploy it or expose it beyond 127.0.0.1.**
+A small Flask + SQLite app for a fictional clinic, used as review material.
+
+```bash
+pip install -r requirements.txt
+CLINIC_ADMIN_PASSWORD=change-me python app.py
+```
