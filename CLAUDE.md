@@ -46,6 +46,10 @@ conventions.
   `anthropic` to create a client. Use `llm.get_client()` and `llm.model(role)`.
 - Model names come only from environment variables: `REVIEW_MODEL`,
   `PLANNER_MODEL`, `VERIFIER_MODEL`. Never hard-code a model name.
+- A single structured answer (planner, verifier) uses
+  `llm.forced_tool_call()`. Some models reject a forced `tool_choice`; the
+  helper falls back to `auto` with an explicit instruction, so callers never
+  need to know which model is configured.
 
 ## The repo under review
 

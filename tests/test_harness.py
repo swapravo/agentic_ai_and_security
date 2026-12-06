@@ -148,3 +148,68 @@ def test_on_step_and_trace(fake_model, capsys):
     err = capsys.readouterr().err
     assert "[1] PLAN: I will echo." in err and 'ACT: echo({"text": "hi"})' in err
     assert "OBSERVE: 8 chars, 'echo: hi'" in err and "tokens in/out: 10/5" in err
+
+
+# Topic 24: cycle detection and the context guard
+from reviewer.harness import find_cycle  # noqa: E402
+
+
+def test_find_cycle_patterns():
+    assert find_cycle(list("ABABAB")) == "A -> B repeated 3 times"
+    assert find_cycle(list("AAAAAA")) == "A repeated 6 times"
+    assert find_cycle(list("ABCABC")) == "A -> B -> C repeated 2 times"
+    assert find_cycle(list("ABABA")) is None            # window not full yet
+    assert find_cycle(list("ABCDEF")) is None
+
+
+def test_hooks_catch_an_alternating_loop_the_counter_misses():
+    hooks = Hooks(max_repeats=100)
+    calls = [("echo", {"text": "a"}), ("echo", {"text": "b"})] * 3
+    with pytest.raises(LoopDetected, match="cycle"):
+        for name, args in calls:
+            hooks.before_tool(name, args)
+    off = Hooks(max_repeats=100, detect_cycles=False)
+    for name, args in calls * 2:
+        off.before_tool(name, args)
+
+
+def test_alternating_loop_ends_the_run(fake_model):
+    fake_model([call("echo", {"text": "a"}), call("echo", {"text": "b"})] * 3)
+    run = agent(hooks=Hooks(max_repeats=100))
+    assert run.stop_reason == "loop_detected" and "cycle" in run.detail
+
+
+def test_context_guard_ends_with_context_overflow(fake_model):
+    client = fake_model([submit(GOOD)], token_count=200_000)
+    run = agent()
+    assert run.stop_reason == "context_overflow" and client.requests == []
+    assert len(client.count_requests) == 2  # measured, trimmed, measured again
+
+
+def test_context_guard_trims_to_the_last_result_and_carries_on(fake_model):
+    def count(request):  # 50k per tool result that has not been elided yet
+        results = [b for m in request["messages"] if isinstance(m["content"], list)
+                   for b in m["content"] if isinstance(b, dict) and b.get("type") == "tool_result"]
+        return 50_000 * sum(not str(b["content"]).startswith("[elided") for b in results)
+
+    client = fake_model([call("echo", {"text": str(i)}) for i in range(3)] + [submit(GOOD)],
+                        token_count=count)
+    run = agent()
+    assert run.stop_reason == "submitted"
+    last = client.requests[-1]["messages"]
+    kept = [b["content"] for m in last if isinstance(m["content"], list) for b in m["content"]
+            if isinstance(b, dict) and b.get("type") == "tool_result"]
+    assert kept[-1] == "echo: 2" and all(k.startswith("[elided") for k in kept[:-1])
+
+
+def test_api_context_error_ends_the_run_but_other_errors_propagate(fake_model):
+    import anthropic
+
+    from tests.helpers import bad_request
+
+    fake_model([bad_request("prompt is too long: 250000 tokens > 200000 maximum")])
+    run = agent(context_limit=None)
+    assert run.stop_reason == "context_overflow"
+    fake_model([bad_request("messages: roles must alternate")])
+    with pytest.raises(anthropic.BadRequestError):
+        agent(context_limit=None)

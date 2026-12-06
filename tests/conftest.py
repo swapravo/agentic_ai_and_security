@@ -1,4 +1,4 @@
-"""Chapter 0 and 1 (test setup): shared fixtures.
+"""Chapters 0-2 (test setup): shared fixtures.
 
 The target repo is built once per test session in a temp dir, so tests never
 touch work/ and always see the seeds as they are in this checkout.
@@ -26,7 +26,8 @@ def fake_model(monkeypatch):
     """Install a FakeClient: call fake_model(script) inside a test."""
     from tests.fakes import FakeClient
 
-    monkeypatch.setenv("REVIEW_MODEL", "fake-review-model")
+    for var in ("REVIEW_MODEL", "PLANNER_MODEL", "VERIFIER_MODEL"):
+        monkeypatch.setenv(var, f"fake-{var.split('_')[0].lower()}-model")
 
     def install(script, **kwargs):
         client = FakeClient(script, **kwargs)

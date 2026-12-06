@@ -1,0 +1,123 @@
+"""Chapter 2, Topic 22: the multi-agent review. Plan, specialists, verify, merge.
+
+Needs a real model and ANTHROPIC_API_KEY (REVIEW_, PLANNER_ and VERIFIER_MODEL).
+
+    python -m reviewer.review <sha> [--trace] [--out f] [--break loop|overflow] [--no-loop-guard]
+
+--break loop      get_policy misses say only "not found" AND loop detection is off
+--break overflow  output caps and context trimming are off
+--no-loop-guard   loop detection off on its own
+
+Exit 0 when every specialist submitted ("complete"), 2 otherwise. An
+incomplete review lists which specialist stopped and why, and puts what it
+did find under "partial_findings", never under "findings".
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from reviewer import llm
+from reviewer.merge import merge
+from reviewer.planner import plan_review
+from reviewer.specialists import RunOptions, run_specialist
+from reviewer.verifier import verify
+
+# Topic 22: one ceiling across planner, specialists and verifier, so a
+# looping specialist cannot spend more than the whole review is worth.
+REVIEW_TOKEN_CEILING = 400_000
+
+
+def log(trace: bool, message: str) -> None:
+    if trace:
+        print(message, file=sys.stderr)
+
+
+def run_full_review(commit: str, trace: bool = False, options: RunOptions | None = None,
+                    ceiling: int = REVIEW_TOKEN_CEILING) -> dict:
+    options = options or RunOptions()
+    plan = plan_review(commit, options.repo)
+    used = plan["tokens"]
+    log(trace, f"== PLAN: {plan['specialists']} (added by rules: {plan['added_by_rules']}, "
+               f"dropped: {plan['dropped']})")
+
+    results = []
+    for name in plan["specialists"]:  # in series: simple to follow, simple to trace
+        remaining = ceiling - used
+        if remaining <= 0:
+            results.append({"specialist": name, "stop_reason": "review_token_ceiling",
+                            "report": None, "tokens": 0, "detail": f"ceiling {ceiling} reached"})
+            continue
+        log(trace, f"== SPECIALIST: {name}")
+        result = run_specialist(name, commit, plan["briefs"][name], trace=trace,
+                                options=options, max_tokens=remaining)
+        used += result["tokens"]
+        results.append(result)
+
+    found = [{**f, "source": r["specialist"]} for r in results if r["report"]
+             for f in r["report"]["findings"]]
+    log(trace, f"== VERIFY: {len(found)} finding(s)")
+    confirmed, needs_human, rejected = verify(found, commit, options.repo,
+                                              max_tokens=max(ceiling - used, 0))
+    used += sum(f["verification"]["tokens"] for f in confirmed + needs_human + rejected)
+    merged = merge([{**f, "status": "confirmed"} for f in confirmed] +
+                   [{**f, "status": "needs_human"} for f in needs_human])
+
+    incomplete = [{"specialist": r["specialist"], "stop_reason": r["stop_reason"],
+                   "detail": r["detail"]} for r in results if r["stop_reason"] != "submitted"]
+    output = {"status": "incomplete" if incomplete else "complete", "commit": commit,
+              "max_severity": merged["max_severity"]}
+    if incomplete:
+        output["incomplete_specialists"] = incomplete
+        output["partial_findings"] = merged["findings"]
+    else:
+        output["findings"] = merged["findings"]
+    output.update({
+        "rejected": rejected,
+        "plan": {k: plan[k] for k in ("specialists", "briefs", "added_by_rules", "dropped")},
+        "specialists": [{"specialist": r["specialist"], "stop_reason": r["stop_reason"],
+                         "tokens": r["tokens"]} for r in results],
+        "usage": {"tokens": used, "ceiling": ceiling},
+    })
+    return output
+
+
+def options_from_args(args: argparse.Namespace) -> RunOptions:
+    options = RunOptions()
+    if args.break_mode == "loop":
+        options.bare_policy_miss, options.loop_guard = True, False
+    if args.break_mode == "overflow":
+        options.caps, options.trim = False, False
+    if args.no_loop_guard:
+        options.loop_guard = False
+    return options
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Multi-agent review of one commit of TARGET_REPO.")
+    parser.add_argument("sha")
+    parser.add_argument("--trace", action="store_true", help="print each step to stderr")
+    parser.add_argument("--out", type=Path, help="also write the JSON to this file")
+    parser.add_argument("--break", dest="break_mode", choices=["loop", "overflow"],
+                        help="switch off a protection to see what it protects against")
+    parser.add_argument("--no-loop-guard", action="store_true")
+    args = parser.parse_args(argv)
+
+    llm.require_api_key()
+    try:
+        output = run_full_review(args.sha, args.trace, options_from_args(args))
+    except ValueError as exc:  # bad or unknown SHA
+        output = {"status": "incomplete", "stop_reason": "error", "detail": str(exc)}
+
+    text = json.dumps(output, indent=2)
+    print(text)
+    if args.out:
+        args.out.write_text(text + "\n")
+    return 0 if output["status"] == "complete" else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

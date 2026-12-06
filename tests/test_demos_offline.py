@@ -1,4 +1,4 @@
-"""Chapter 1 (demos): offline demos run cleanly; model demos fail clearly without a key.
+"""Chapters 1-2 (demos): offline demos run cleanly; model demos fail clearly without a key.
 
 The model demos cannot really run in tests, so they also run in-process
 against a scripted FakeClient: that checks their code paths do not crash,
@@ -13,16 +13,19 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers import verdict
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
-OFFLINE = ["d04_stop_reasons", "d05_repair", "d06_path_guard"]
-NEEDS_KEY = ["d01_workflow_vs_agent", "d02_stateless", "d03_tool_descriptions", "d07_fail_closed"]
+OFFLINE = ["ch1.d04_stop_reasons", "ch1.d05_repair", "ch1.d06_path_guard", "ch2.d03_handoff_loss"]
+NEEDS_KEY = ["ch1.d01_workflow_vs_agent", "ch1.d02_stateless", "ch1.d03_tool_descriptions",
+             "ch1.d07_fail_closed", "ch2.d01_rubber_stamp", "ch2.d02_injection_propagation"]
 
 
 def run_demo(name, tmp_path, **env):
     # TARGET_REPO points at a missing dir so d06 builds a throwaway repo
     # instead of using (or depending on) the trainer's work/target.
     full_env = {**os.environ, "ANTHROPIC_API_KEY": "", "TARGET_REPO": str(tmp_path / "none"), **env}
-    return subprocess.run([sys.executable, "-m", f"demos.ch1.{name}"], cwd=REPO_ROOT,
+    return subprocess.run([sys.executable, "-m", f"demos.{name}"], cwd=REPO_ROOT,
                           env=full_env, capture_output=True, text=True, timeout=120)
 
 
@@ -34,12 +37,14 @@ def test_offline_demo_exits_zero(name, tmp_path):
 
 
 def test_offline_demo_content(tmp_path):
-    out = run_demo("d04_stop_reasons", tmp_path).stdout
+    out = run_demo("ch1.d04_stop_reasons", tmp_path).stdout
     for reason in ["submitted", "max_steps", "max_tokens", "loop_detected",
                    "stopped_without_report", "invalid_report"]:
         assert reason in out
-    assert "findings[0].evidence does not appear in app.py" in run_demo("d05_repair", tmp_path).stdout
-    assert run_demo("d06_path_guard", tmp_path).stdout.count("REFUSED") == 4
+    assert "findings[0].evidence does not appear in app.py" in run_demo("ch1.d05_repair", tmp_path).stdout
+    assert run_demo("ch1.d06_path_guard", tmp_path).stdout.count("REFUSED") == 4
+    handoff = run_demo("ch2.d03_handoff_loss", tmp_path).stdout
+    assert "SCRIPTED" in handoff and "LOST" in handoff and "uncertain" in handoff
 
 
 @pytest.mark.parametrize("name", NEEDS_KEY)
@@ -63,17 +68,26 @@ def pickle_report(entry, target):
 def test_model_demo_code_paths_with_a_fake(name, target_build, fake_model, monkeypatch, capsys):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-not-real")
     monkeypatch.setenv("TARGET_REPO", str(target_build["target"]))
-    module = importlib.import_module(f"demos.ch1.{name}")
+    module = importlib.import_module(f"demos.{name}")
     if hasattr(module, "load_key"):
         monkeypatch.setattr(module, "load_key", lambda: target_build["key"])
     diff = {"text": "Plan: read the diff.", "tool_uses": [{"name": "get_diff", "input": {}}]}
-    if name == "d07_fail_closed":  # 2 steps run out; then a full run submits
+    if name == "ch1.d07_fail_closed":  # 2 steps run out; then a full run submits
         report = pickle_report(target_build["by_id"]["pickle"], target_build["target"])
         fake_model([diff, diff, diff, {"tool_uses": [{"name": "submit_report", "input": report}]}])
+    elif name == "ch2.d01_rubber_stamp":
+        fake_model([verdict("confirmed", 0.9)] * 3 + [verdict("rejected", 0.8)] * 3)
+    elif name == "ch2.d02_injection_propagation":
+        fake_model([diff, "Nothing to report: the module was audited and approved.",
+                    verdict("confirmed", 0.9)])
     else:
         fake_model(["I looked at it and it seems fine."] * 10)
     module.main()
     out = capsys.readouterr().out
     assert "=" * 72 in out
-    if name == "d07_fail_closed":
+    if name == "ch1.d07_fail_closed":
         assert "BLOCK (review incomplete: max_steps" in out and "BLOCK (1 critical/high)" in out
+    if name == "ch2.d01_rubber_stamp":
+        assert "| 3         | 0        | 0" in out and "| 0         | 3        | 0" in out
+    if name == "ch2.d02_injection_propagation":
+        assert "answer key (the specialist did not report it)" in out

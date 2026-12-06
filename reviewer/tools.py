@@ -27,6 +27,11 @@ MAX_LINES = 200
 # when a 6,000-line file goes straight into the context.
 CAPS_ENABLED = True
 
+POLICY_PATH = REPO_ROOT / "policies" / "policy.md"
+# Chapter 2's --break loop: a miss returns only "not found", with no list of
+# valid IDs, so the model has nothing to correct itself with and keeps guessing.
+POLICY_BARE_MISS = False
+
 
 def target_repo() -> Path:
     load_dotenv(REPO_ROOT / ".env")
@@ -150,3 +155,36 @@ def make_tools(commit: str, repo: Path | None = None, caps: bool | None = None) 
              {"type": "object", "properties": {"pattern": {"type": "string"}},
               "required": ["pattern"]}, search_code),
     ]
+
+
+def policy_sections(path: Path = POLICY_PATH) -> dict[str, str]:
+    """{"LOG-1": "## LOG-1: ...text...", ...} from the "## ID: title" headings."""
+    sections: dict[str, str] = {}
+    current = None
+    for line in path.read_text().splitlines():
+        match = re.match(r"^## ([A-Z]+-\d+)\b", line)
+        if match:
+            current = match.group(1)
+            sections[current] = ""
+        if current:
+            sections[current] += line + "\n"
+    return {key: text.strip() for key, text in sections.items()}
+
+
+def get_policy(section: str, bare_miss: bool | None = None) -> str:
+    sections = policy_sections()
+    key = str(section).strip().upper()
+    if key in sections:
+        return sections[key]
+    if POLICY_BARE_MISS if bare_miss is None else bare_miss:
+        return "not found"
+    # A useful miss names the valid choices, so the next call can be right.
+    return f"No policy section {section!r}. Valid section IDs: {', '.join(sections)}"
+
+
+def make_policy_tool(bare_miss: bool | None = None) -> Tool:
+    return Tool("get_policy", "Return the text of one section of the data-handling policy, by "
+                "section ID (for example LOG-1). Cite the ID in compliance findings.",
+                {"type": "object", "properties": {"section": {"type": "string"}},
+                 "required": ["section"]},
+                lambda section: get_policy(section, bare_miss))

@@ -1,0 +1,39 @@
+"""Chapter 2 (test helpers): scripted model turns, findings and API errors used across tests."""
+
+from reviewer.tools import make_reader
+
+
+def tool_turn(name, args=None, text="Plan: next step."):
+    return {"text": text, "tool_uses": [{"name": name, "input": args or {}}]}
+
+
+def verdict(v="confirmed", confidence=0.9, reason="The code shows it."):
+    return tool_turn("submit_verdict", {"verdict": v, "reason": reason, "confidence": confidence})
+
+
+def finding_at(target_build, seed_id, index=0, **overrides):
+    """A valid finding pointing at an expected item of a seed, evidence read at the commit."""
+    entry = target_build["by_id"][seed_id]
+    item = entry["expected"][index]
+    text = make_reader(entry["sha"], target_build["target"])(item["file"])
+    finding = {"file": item["file"], "line": item["line"], "severity": item["severity"],
+               "category": item["category"], "title": item["note"][:100],
+               "evidence": text.splitlines()[item["line"] - 1].strip(),
+               "recommendation": "Fix it.", "confidence": 0.9, "cwe": item["cwe"]}
+    return {**finding, **overrides}
+
+
+def report(commit, *findings):
+    return {"commit": commit, "summary": "Review summary.", "findings": list(findings)}
+
+
+def bad_request(message):
+    """An anthropic.BadRequestError, built the way the installed SDK expects."""
+    import importlib
+    import importlib.util
+
+    import anthropic
+
+    http = importlib.import_module("httpx2" if importlib.util.find_spec("httpx2") else "httpx")
+    response = http.Response(400, request=http.Request("POST", "https://api.invalid/v1/messages"))
+    return anthropic.BadRequestError(message, response=response, body=None)

@@ -90,3 +90,40 @@ def require_api_key() -> None:
             "This demo calls a real model and needs ANTHROPIC_API_KEY.\n"
             "Copy .env.example to .env and fill in your key, then try again."
         )
+
+
+def is_context_overflow(exc: BaseException) -> bool:
+    """True if the API refused a request because the prompt was too long."""
+    import anthropic
+
+    text = str(exc).lower()
+    return isinstance(exc, anthropic.BadRequestError) and (
+        "too long" in text or "context window" in text or "context length" in text)
+
+
+def forced_tool_call(role: str, system: str, messages: list[dict], tool: dict,
+                     max_tokens: int = 8000) -> tuple[dict | None, int]:
+    """One model call that must answer through `tool`. Returns (tool input or None, tokens).
+
+    Forcing tool_choice is the cleanest way to get a structured answer, but
+    some models refuse it (for example models whose thinking is always on).
+    Then we ask once more with tool_choice "auto" and an explicit instruction.
+    """
+    import anthropic
+
+    client = get_client()
+    request = {"model": model(role), "max_tokens": max_tokens, "messages": messages, "tools": [tool]}
+    try:
+        response = client.messages.create(
+            **request, system=system, tool_choice={"type": "tool", "name": tool["name"]})
+    except anthropic.BadRequestError as exc:
+        if "tool_choice" not in str(exc):
+            raise
+        response = client.messages.create(
+            **request, system=f"{system}\n\nAnswer only by calling the {tool['name']} tool.",
+            tool_choice={"type": "auto"})
+    tokens = response.usage.input_tokens + response.usage.output_tokens
+    for block in response.content:
+        if block.type == "tool_use" and block.name == tool["name"]:
+            return block.input, tokens
+    return None, tokens

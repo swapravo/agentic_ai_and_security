@@ -27,7 +27,7 @@ state, the retries) is plain Python you can read. Conventions are in
 | 0       | Vulnerable target app and answer key | done | `ch0-target` |
 | 1       | Minimal agent harness and security reviewer | done | `ch1` |
 | 1       | Chapter 1 demos ([demos/ch1](demos/ch1/README.md)) | done | `ch1-demos` |
-| 2       | TBD                  | planned |       |
+| 2       | Multi-agent review: planner, specialists, verifier, merge ([demos](demos/ch2/README.md)) | done | `ch2` |
 | 3       | TBD                  | planned |       |
 | 4       | TBD                  | planned |       |
 | 5       | TBD                  | planned |       |
@@ -113,3 +113,29 @@ prints each step (plan, tool call, observation, tokens) to stderr.
 
 Demos that call a real model say so in their docstring and stop with a clear
 message if `ANTHROPIC_API_KEY` is not set.
+
+### Chapter 2: the multi-agent review
+
+```bash
+python -m reviewer.review $(python scripts/sha.py secret) --trace --out work/review.json
+python -m reviewer.review $(python scripts/sha.py vendored) --break overflow   # caps and trimming off
+python -m reviewer.review $(python scripts/sha.py pii_log) --break loop        # bare policy misses, no loop guard
+```
+
+The planner picks specialists with one forced tool call, and routing rules
+in code add any it forgot. Each specialist runs in its own fresh context with
+its own tools. The verifier sees only each finding and the code around it,
+and never drops a high or critical finding. Duplicates are merged. The review
+is `complete` (exit 0) only if every specialist submitted; otherwise it is
+`incomplete` (exit 2), names the specialists that stopped, and puts what was
+found under `partial_findings`. One token ceiling covers the whole review.
+
+| File | Topics | What it shows |
+|------|--------|---------------|
+| [reviewer/planner.py](reviewer/planner.py) | 15 | one forced call; unknown names dropped; under-delegation guard |
+| [reviewer/specialists.py](reviewer/specialists.py) | 16 | per-specialist prompt, tool allow-list, budget, isolated context |
+| [reviewer/verifier.py](reviewer/verifier.py) | 18 | independent check of claim + code; confidence threshold; routing |
+| [reviewer/merge.py](reviewer/merge.py) | 19 | dedupe within 3 lines; severity disagreement flag |
+| [reviewer/review.py](reviewer/review.py) | 22 | orchestration, review token ceiling, `--break` switches |
+| [reviewer/harness.py](reviewer/harness.py) | 24 | cycle detection; context guard ending in `context_overflow` |
+| [policies/policy.md](policies/policy.md) | | the fictional data-handling policy the compliance specialist cites |

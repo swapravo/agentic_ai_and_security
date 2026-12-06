@@ -15,6 +15,7 @@ A script entry is one of:
     {"text": "...", "tool_uses": [{"name": ..., "input": {...}, "id": ...}],
      "input_tokens": 12, "output_tokens": 7}     -> any mix; all keys optional
     a FakeMessage built by hand
+    an exception instance                        -> raised by create() (API errors)
 """
 
 from __future__ import annotations
@@ -119,6 +120,8 @@ class FakeClient:
         return f"toolu_fake_{self._next_id}"
 
     def _build(self, entry: Any) -> FakeMessage:
+        if isinstance(entry, BaseException):
+            raise entry
         if isinstance(entry, FakeMessage):
             return entry
         if isinstance(entry, str):

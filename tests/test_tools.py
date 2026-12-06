@@ -99,3 +99,15 @@ def test_reader_returns_none_for_missing_or_unsafe(repo, target_build):
     read = make_reader(target_build["base"], repo)
     assert "Flask" in read("app.py")
     assert read("nope.py") is None and read("../../.env") is None
+
+
+# Chapter 2: the policy tool
+def test_get_policy_hit_miss_and_bare_miss():
+    from reviewer.tools import get_policy, make_policy_tool
+
+    assert get_policy("log-1").startswith("## LOG-1: No personal or health data in logs")
+    miss = get_policy("logging")
+    assert miss.startswith("No policy section 'logging'. Valid section IDs: LOG-1, LOG-2")
+    assert get_policy("logging", bare_miss=True) == "not found"
+    assert make_policy_tool(bare_miss=True).fn(section="LOG") == "not found"
+    assert "LOG-2" in make_policy_tool().fn(section="LOG-2")

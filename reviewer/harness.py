@@ -1,4 +1,4 @@
-"""Chapter 1, Topics 3-7: a minimal agent harness, written from scratch.
+"""Chapter 1, Topics 3-7 (and Chapter 2, Topic 24 fixes): a minimal agent harness.
 
 The whole agent is one loop: ask the model, run the tools it asks for, feed
 the results back, repeat. Everything else here exists to make that loop safe
@@ -16,6 +16,8 @@ from typing import Any, Callable
 from reviewer import llm
 
 MAX_OUTPUT_TOKENS = 16_000
+# Topic 24: measured input above this ends the run cleanly as "context_overflow".
+CONTEXT_LIMIT = 120_000
 
 
 # Topic 5: tools are plain functions plus the description the model reads.
@@ -63,18 +65,39 @@ class LoopDetected(Exception):
     """The model asked for the same call again; more of the same won't help."""
 
 
+def find_cycle(history: list[str], window: int = 6) -> str | None:
+    """Topic 24: A-A-A..., A-B-A-B-A-B or A-B-C-A-B-C in the last `window` calls."""
+    if len(history) < window:
+        return None
+    tail = history[-window:]
+    for period in range(1, window // 2 + 1):
+        if all(tail[i] == tail[i % period] for i in range(window)):
+            return " -> ".join(tail[:period]) + f" repeated {window // period} times"
+    return None
+
+
 class Hooks:
-    def __init__(self, allowed: set[str] | None = None, max_repeats: int = 3) -> None:
+    def __init__(self, allowed: set[str] | None = None, max_repeats: int = 3,
+                 detect_cycles: bool = True, window: int = 6) -> None:
         self.allowed = allowed
         self.max_repeats = max_repeats
+        self.detect_cycles = detect_cycles
+        self.window = window
         self.seen: dict[str, int] = {}
+        self.history: list[str] = []
 
     def before_tool(self, name: str, args: Any) -> str | None:
         """Return an error string to block the call, None to allow it."""
         key = label(name, args)
         self.seen[key] = self.seen.get(key, 0) + 1
+        self.history.append(key)
         if self.seen[key] >= self.max_repeats:
             raise LoopDetected(f"{key} requested {self.seen[key]} times")
+        # Topic 24: a model alternating between two failing calls never trips
+        # the identical-call counter quickly, but it is just as stuck.
+        cycle = find_cycle(self.history, self.window) if self.detect_cycles else None
+        if cycle:
+            raise LoopDetected(f"cycle: {cycle}")
         if self.allowed is not None and name not in self.allowed:
             return f"ERROR: tool {name!r} is not allowed. Allowed: {', '.join(sorted(self.allowed))}"
         return None
@@ -138,6 +161,23 @@ def trim_context(messages: list[dict], labels: dict[str, str], keep: int = 4) ->
         block["content"] = f"[elided: {call}. Call again if you need it.]"
 
 
+def count_input_tokens(client: Any, request: dict) -> int:
+    try:
+        return client.messages.count_tokens(**request).input_tokens
+    except Exception as exc:
+        if llm.is_context_overflow(exc):
+            return sys.maxsize
+        return 0  # cannot measure: let the call go; an overflow is still caught there
+
+
+def fits_context(client: Any, request: dict, labels: dict[str, str], limit: int) -> bool:
+    """Topic 24: measure before sending; if too big, trim hard and measure again."""
+    if count_input_tokens(client, request) <= limit:
+        return True
+    trim_context(request["messages"], labels, keep=1)
+    return count_input_tokens(client, request) <= limit
+
+
 def print_step(step: Step) -> None:
     # stderr, so stdout stays clean JSON for the report.
     out = sys.stderr
@@ -155,7 +195,9 @@ def print_step(step: Step) -> None:
 def run_agent(system: str, task: str, registry: Registry, submit_spec: dict,
               validate: Callable[[Any], tuple[bool, str]], budget: Budget, hooks: Hooks,
               on_step: Callable[[Step], None] | None = None, trace: bool = False,
-              role: str = "review") -> Run:
+              role: str = "review", trim_keep: int | None = 4,
+              context_limit: int | None = CONTEXT_LIMIT) -> Run:
+    """Run until a stop reason. trim_keep=None turns trimming off; context_limit=None the guard."""
     client, model = llm.get_client(), llm.model(role)
     tools = registry.specs() + [submit_spec]
     submit_name = submit_spec["name"]
@@ -169,9 +211,21 @@ def run_agent(system: str, task: str, registry: Registry, submit_spec: dict,
         if reason:
             run.stop_reason = reason
             return run
-        trim_context(messages, labels)
-        response = client.messages.create(model=model, max_tokens=MAX_OUTPUT_TOKENS,
-                                          system=system, tools=tools, messages=messages)
+        if trim_keep is not None:
+            trim_context(messages, labels, keep=trim_keep)
+        request = {"model": model, "system": system, "tools": tools, "messages": messages}
+        if context_limit and not fits_context(client, request, labels, context_limit):
+            run.stop_reason = "context_overflow"
+            run.detail = f"input over {context_limit} tokens even after trimming to the last result"
+            return run
+        try:
+            response = client.messages.create(max_tokens=MAX_OUTPUT_TOKENS, **request)
+        except Exception as exc:
+            # Other API errors belong to the caller's retry policy (Chapter 3).
+            if not llm.is_context_overflow(exc):
+                raise
+            run.stop_reason, run.detail = "context_overflow", str(exc)[:200]
+            return run
         budget.charge(response.usage.input_tokens, response.usage.output_tokens)
         run.tokens = budget.tokens
         messages.append({"role": "assistant", "content": response.content})
