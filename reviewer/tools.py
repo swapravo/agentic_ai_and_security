@@ -1,8 +1,14 @@
-"""Chapter 1, Topics 5, 7 and 8: read-only review tools bound to one commit.
+"""Chapter 1, Topics 5, 7 and 8 (Chapter 9, Topic 81): read-only review tools bound to one commit.
 
 Every read comes from git objects at the reviewed commit (git show <sha>:path,
 git grep <sha>), never from the working tree. No checkout is needed, and the
 evidence the model quotes always matches the version under review.
+
+Chapter 9: a review can also be bound to a range, written "base...head" (a
+pull request, or the commits between two tags). get_diff then shows the
+combined diff from the merge base of base and head to head, the way a pull
+request shows it, and every file is read at head. Everything that takes a
+commit accepts a range too.
 """
 
 from __future__ import annotations
@@ -19,6 +25,7 @@ from reviewer.harness import Tool
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 COMMIT_RE = re.compile(r"^[0-9a-f]{7,40}$")
+RANGE_RE = re.compile(r"^([0-9a-f]{7,40})\.\.\.([0-9a-f]{7,40})$")  # Chapter 9: "base...head"
 GIT_TIMEOUT = 20
 MAX_CHARS = 6000
 MAX_LINES = 200
@@ -48,17 +55,59 @@ def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
 
 def check_commit(commit: str) -> str:
     # Topic 7: git reads "--output=x" as an option, not a revision, and that
-    # one writes a file. Only plain hex SHAs reach git.
-    if not isinstance(commit, str) or not COMMIT_RE.match(commit):
-        raise ValueError(f"Not a commit SHA (7-40 lowercase hex characters): {commit!r}")
+    # one writes a file. Only plain hex SHAs (or "sha...sha" ranges) reach git.
+    if not isinstance(commit, str) or not (COMMIT_RE.match(commit) or RANGE_RE.match(commit)):
+        raise ValueError(f"Not a commit SHA (7-40 lowercase hex characters) or base...head range: {commit!r}")
     return commit
 
 
-def resolve_commit(commit: str, repo: Path) -> str:
-    result = git(repo, "rev-parse", "--verify", "--quiet", f"{check_commit(commit)}^{{commit}}")
+def range_spec(base: str, head: str) -> str:
+    return check_commit(f"{base}...{head}")
+
+
+def split_range(commit: str) -> tuple[str | None, str]:
+    """"base...head" -> (base, head); a single SHA -> (None, sha)."""
+    found = RANGE_RE.match(check_commit(commit))
+    return (found[1], found[2]) if found else (None, commit)
+
+
+def _resolve(sha: str, repo: Path) -> str:
+    result = git(repo, "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}")
     if result.returncode != 0:
-        raise ValueError(f"Commit {commit} not found in {repo}")
+        raise ValueError(f"Commit {sha} not found in {repo}")
     return result.stdout.strip()
+
+
+def resolve_commit(commit: str, repo: Path) -> str:
+    """The full SHA files are read at: the commit itself, or a range's head."""
+    return _resolve(split_range(commit)[1], repo)
+
+
+def merge_base(commit: str, repo: Path) -> str | None:
+    """For a range, where head's branch left base (what a pull request diffs against)."""
+    base, head = split_range(commit)
+    if base is None:
+        return None
+    result = git(repo, "merge-base", _resolve(base, repo), _resolve(head, repo))
+    if result.returncode != 0:
+        raise ValueError(f"{base} and {head} have no common ancestor in {repo}")
+    return result.stdout.strip()
+
+
+def diff_text(commit: str, repo: Path, *options: str) -> str:
+    """The change under review: one commit's diff, or the merge base -> head diff of a range."""
+    base = merge_base(commit, repo)
+    head = resolve_commit(commit, repo)
+    args = ["diff", "--no-color", "--no-ext-diff", *options, base, head] if base else \
+        ["show", "--no-color", "--no-ext-diff", "--format=", *options, head]
+    result = git(repo, *args)
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip())
+    return result.stdout
+
+
+def changed_files(commit: str, repo: Path) -> list[str]:
+    return diff_text(commit, repo, "--name-only").split()
 
 
 def safe_path(path: str, root: Path | None = None) -> str:
@@ -106,10 +155,17 @@ def make_tools(commit: str, repo: Path | None = None, caps: bool | None = None) 
     sha = resolve_commit(commit, repo)
 
     def get_diff() -> str:
-        result = git(repo, "show", "--no-color", "--no-ext-diff", "--format=%H%n%s", sha)
-        if result.returncode != 0:
-            raise RuntimeError(result.stderr.strip())
-        return cap(result.stdout, enabled=caps)
+        base = merge_base(commit, repo)
+        if base is None:
+            result = git(repo, "show", "--no-color", "--no-ext-diff", "--format=%H%n%s", sha)
+            if result.returncode != 0:
+                raise RuntimeError(result.stderr.strip())
+            return cap(result.stdout, enabled=caps)
+        # Chapter 9: a range. The first two lines keep their meaning: head SHA, then a subject.
+        subjects = git(repo, "log", "--format=%s", f"{base}..{sha}").stdout.splitlines()
+        header = f"{sha}\nChanges from {base[:12]} (merge base) to {sha[:12]}: {len(subjects)} commit(s)\n"
+        listing = "".join(f"  - {s}\n" for s in subjects[:20])
+        return cap(header + listing + "\n" + diff_text(commit, repo), enabled=caps)
 
     def read_file(path: str, start_line: int = 1, end_line: int = MAX_LINES) -> str:
         rel = safe_path(path, repo)

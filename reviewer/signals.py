@@ -22,17 +22,12 @@ import tempfile
 from pathlib import Path
 
 from reviewer.context import changed_lines, enclosing_function, functions
-from reviewer.tools import REPO_ROOT, git, resolve_commit, safe_path, target_repo
+from reviewer.tools import REPO_ROOT, changed_files, git, resolve_commit, safe_path, target_repo
 
 RULES_DIR = REPO_ROOT / "semgrep_rules"
 CROSS_CHECK_WINDOW = 3
 BANDIT_SEVERITY = {"HIGH": "high", "MEDIUM": "medium", "LOW": "low"}
 SEMGREP_SEVERITY = {"ERROR": "high", "WARNING": "medium", "INFO": "low"}
-
-
-def changed_files(sha: str, repo: Path) -> list[str]:
-    out = git(repo, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", sha).stdout
-    return out.split()
 
 
 def extract(sha: str, repo: Path, files: list[str], folder: Path) -> list[str]:
@@ -80,10 +75,11 @@ def touched_lines(sha: str, repo: Path) -> dict[str, set[int]]:
     commit; those were not introduced here and would drown the new ones.
     """
     touched: dict[str, set[int]] = {}
+    head = resolve_commit(sha, repo)  # Chapter 9: sha may be a base...head range
     for file, change in changed_lines(sha, repo).items():
         lines = set(change["added"])
         if file.endswith(".py"):
-            source = git(repo, "show", f"{sha}:{file}").stdout
+            source = git(repo, "show", f"{head}:{file}").stdout
             parsed = functions(source)
             for position in change["added"] | {pos for pos, _ in change["removed"]}:
                 func = enclosing_function(source, position, parsed)
@@ -99,10 +95,10 @@ def collect_signals(commit: str, repo: Path | None = None) -> list[dict]:
     sha = resolve_commit(commit, repo)
     with tempfile.TemporaryDirectory(prefix="signals-") as tmp:
         folder = Path(tmp)
-        if not extract(sha, repo, changed_files(sha, repo), folder):
+        if not extract(sha, repo, changed_files(commit, repo), folder):
             return []
         found = run_bandit(folder) + run_semgrep(folder)
-    touched = touched_lines(sha, repo)
+    touched = touched_lines(commit, repo)
     found = [s for s in found if s["line"] in touched.get(s["file"], set())]
     return sorted(found, key=lambda s: (s["file"], s["line"], s["tool"], s["rule_id"]))
 

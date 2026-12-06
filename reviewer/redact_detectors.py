@@ -68,6 +68,11 @@ def analyzer():
 
         for name in ("presidio-analyzer", "presidio-anonymizer"):
             logging.getLogger(name).setLevel(logging.ERROR)
+        # Chapter 9: Presidio's e-mail check calls tldextract, which downloads the
+        # public-suffix list from GitHub on first use. Redaction must never need the
+        # network (egress allow list, read-only image): use the bundled snapshot.
+        import tldextract
+        tldextract.extract = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None)
         model = os.environ.get("PRESIDIO_SPACY_MODEL", "en_core_web_lg")
         try:
             nlp = NlpEngineProvider(nlp_configuration={

@@ -9,9 +9,15 @@ severity, because that disagreement is itself worth a human's attention.
 Chapter 5: findings merge only if their CWEs agree (a finding with no CWE,
 like most compliance findings, merges with any), so an SQL injection and a
 race on the same line stay two findings. Sources include scanner tools.
+
+Chapter 9: every merged finding gets a stable "id", so a person can accept
+the risk of one specific finding (a PR label, a Temporal approval) and the
+gate can match it on the next run of the same pull request.
 """
 
 from __future__ import annotations
+
+import hashlib
 
 SEVERITY_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 LINE_WINDOW = 3
@@ -63,11 +69,19 @@ def merge(findings: list[dict]) -> dict:
     return {"findings": merged, "max_severity": top}
 
 
+def finding_id(finding: dict) -> str:
+    """Built from what stays put between runs: file, weakness and the quoted code.
+    Not the line (it moves when code above changes) nor the title (the model rewords it)."""
+    evidence = " ".join(str(finding.get("evidence", "")).split())
+    weakness = finding.get("cwe") or finding.get("category") or ""
+    return hashlib.sha256(f"{finding.get('file')}|{weakness}|{evidence}".encode()).hexdigest()[:10]
+
+
 def merge_pools(*pools: list[dict]) -> dict:
     """Chapter 7: merge each pool on its own, then list them together. Detector
     findings and review-level notes are their own pools: merged into a nearby
     finding they would hide it or vanish into it."""
     parts = [merge(pool) for pool in pools]
-    return {"findings": [f for part in parts for f in part["findings"]],
+    return {"findings": [{**f, "id": finding_id(f)} for part in parts for f in part["findings"]],
             "max_severity": max((part["max_severity"] for part in parts),
                                 key=lambda sev: SEVERITY_RANK.get(sev, -1))}

@@ -12,7 +12,8 @@ renderer treats it all as hostile:
 The report is already redacted (review.py). The renderer never sees a
 placeholder's original value, so it cannot put one back.
 
-Chapter 9 posts this to pull requests.
+Chapter 9 posts this to pull requests (reviewer/ci/), with each finding's id
+so a reviewer can accept one risk with an "accept-risk:<id>" label.
 """
 
 from __future__ import annotations
@@ -62,7 +63,8 @@ def clean(text: object, cap: int = DEFAULT_CAP) -> str:
 def finding_md(f: dict) -> str:
     where = code(f"{f.get('file', '?')}:{f.get('line', '?')}")
     head = f"**{clean(f.get('severity', '?'), 10).upper()}** {where} {clean(f.get('title'), CAPS['title'])}"
-    meta = [clean(f.get("cwe"), 20) if f.get("cwe") else "", f"status: {clean(f.get('status'), 20)}"
+    meta = [f"id: {code(clean(f.get('id'), 12))}" if f.get("id") else "",  # Chapter 9: for accept-risk
+            clean(f.get("cwe"), 20) if f.get("cwe") else "", f"status: {clean(f.get('status'), 20)}"
             if f.get("status") else "", f"sources: {clean(', '.join(f.get('sources', [])), 80)}"
             if f.get("sources") else ""]
     lines = [f"- {head}", f"  - {' · '.join(m for m in meta if m)}"]

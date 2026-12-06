@@ -34,7 +34,7 @@ state, the retries) is plain Python you can read. Conventions are in
 | 6       | Observability: OpenTelemetry traces, Langfuse, cost report, mystery fault ([demos](demos/ch6/README.md), [Langfuse](deploy/langfuse/README.md)) | done | `ch6` |
 | 7       | Redaction, prompt-injection defences, safe Markdown ([demos](demos/ch7/README.md)) | done | `ch7` |
 | 8       | Compliance knowledge base (pgvector, local embeddings), cited controls, compliance templates, erasure ([demos](demos/ch8/README.md), [sources](kb/sources/README.md), [templates](docs/compliance/README.md)) | done | `ch8` |
-| 9       | TBD                  | planned |       |
+| 9       | CI and deployment: range reviews, merge gate, GitHub and Bitbucket adapters, CI files, publishing, Docker, egress, readiness ([demos](demos/ch9/README.md), [deploy](docs/deploy.md), [checklist](docs/readiness_checklist.md)) | done | `ch9` |
 
 Check out a chapter's finished state with `git checkout chN`.
 
@@ -367,4 +367,56 @@ every file has a `.meta.json` with its source, date, version and licence.
 Tests stay offline: an in-memory knowledge base (`tests/fakes.FakeKB`)
 replaces pgvector. Tests marked `pgvector` run only when the container is
 reachable.
+
+### Chapter 9: CI, the merge gate and deployment
+
+The reviewer now runs on every pull request and release tag of the target
+repo, posts its findings where reviewers look, and blocks the merge when it
+should.
+
+- **Range reviews.** Every tool accepts `base...head`: `get_diff` shows the
+  merge base -> head diff (what a pull request shows) and files are read at
+  head. `python -m reviewer.ci.run` detects GitHub Actions or Bitbucket
+  Pipelines from their variables and reviews the PR (merge base -> head) or
+  the tag (previous tag -> this tag).
+- **The gate** (`config/gate.yaml`, a pure function): incomplete fails;
+  confirmed critical/high fails; critical/high still in `needs_human` fails;
+  medium warns. A person can accept one finding's risk by its `id`, with a
+  PR label `accept-risk:<id>` (allow-listed users) or a Temporal approval
+  (`reviewer.temporal.signal <sha> accept_risk --finding <id>`); every
+  override is listed with who and why. Exit 0 pass, 1 fail.
+- **Publishing.** GitHub: one PR comment edited in place, a check run with
+  annotations (50 per request), SARIF through `upload-sarif`. Bitbucket: a
+  Code Insights report and annotations (100 per request) through the
+  pipeline proxy, and a PR comment when a repository access token is set.
+- **The target repo's CI** (`ci/`): a GitHub workflow (`pull_request`, never
+  its `_target` variant; explicit permissions; actions pinned by SHA), a
+  Bitbucket pipeline, and pre-commit hooks (gitleaks and Bandit on staged
+  files). `python -m scripts.publish_target --github OWNER/REPO --bitbucket
+  WORKSPACE/REPO` pushes `main` plus one `seed/<id>` branch per seed.
+- **Deployment**: a non-root, read-only-root-filesystem image built from a
+  digest-pinned base and a hashed lockfile; `deploy/docker-compose.yml` with
+  Temporal, its UI, pgvector, the worker and (profile) Langfuse;
+  [docs/deploy.md](docs/deploy.md) covers egress and workflow versioning.
+
+```bash
+python -m demos.ch9.d01_gate_matrix
+python -m scripts.publish_target --dry-run
+docker compose --env-file deploy/pgvector/.env -f deploy/docker-compose.yml up -d --build
+```
+
+| File | Topics | What it shows |
+|------|--------|---------------|
+| [reviewer/tools.py](reviewer/tools.py) | 81 | `base...head` ranges, merge base, `diff_text`, `changed_files` |
+| [reviewer/ci/run.py](reviewer/ci/run.py) | 81, 84 | platform detection, review, reports, publish, gate, exit code |
+| [reviewer/ci/gate.py](reviewer/ci/gate.py), [config/gate.yaml](config/gate.yaml) | 84 | the gate and its overrides |
+| [reviewer/ci/github.py](reviewer/ci/github.py), [bitbucket.py](reviewer/ci/bitbucket.py) | 82 | PR comment upsert, check runs, Code Insights |
+| [ci/](ci/) | 81-83, 85 | the target repo's workflow, pipeline and pre-commit config |
+| [scripts/publish_target.py](scripts/publish_target.py) | 90 | one branch per seed, pushed with your credentials |
+| [Dockerfile](Dockerfile), [deploy/docker-compose.yml](deploy/docker-compose.yml), [requirements.lock](requirements.lock) | 88 | the image and the local stack |
+| [docs/deploy.md](docs/deploy.md) | 88-89 | running it, egress allow list, Temporal patching |
+| [docs/readiness_checklist.md](docs/readiness_checklist.md) | 91 | the five groups, with evidence for each item |
+
+Merged findings now carry a stable `id` (file, weakness and quoted code), shown
+in the PR comment, so an accepted risk still matches on the next run.
 

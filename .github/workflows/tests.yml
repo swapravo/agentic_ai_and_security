@@ -13,6 +13,8 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - run: pip install -r requirements.txt
+          cache-dependency-path: requirements.lock
+      # Chapter 9: the hashed Linux lockfile (CPU-only PyTorch, no CUDA downloads).
+      - run: pip install --require-hashes -r requirements.lock
       # No secrets on purpose: tests must pass offline through tests/fakes.py.
       - run: pytest -q

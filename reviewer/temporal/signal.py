@@ -1,6 +1,9 @@
-"""Chapter 3, Topic 34: send a human approval decision to a waiting review.
+"""Chapter 3, Topic 34 (Chapter 9, Topic 84): send a human approval decision to a waiting review.
 
-    python -m reviewer.temporal.signal <sha> block|accept_risk --by NAME --note TEXT
+    python -m reviewer.temporal.signal <sha> block|accept_risk --by NAME --note TEXT [--finding ID ...]
+
+Chapter 9: --finding names the findings whose risk is accepted (their "id" in
+the report); reviewer/ci/gate.py lists each as an override with who and why.
 """
 
 import argparse
@@ -17,10 +20,12 @@ async def main(argv: list[str] | None = None) -> None:
     parser.add_argument("decision", choices=DECISIONS)
     parser.add_argument("--by", required=True, help="who is deciding (recorded in the report)")
     parser.add_argument("--note", default="")
+    parser.add_argument("--finding", action="append", default=[], metavar="ID",
+                        help="a finding id whose risk is accepted (repeatable)")
     args = parser.parse_args(argv)
 
     handle = (await connect()).get_workflow_handle(workflow_id(full_sha(args.sha)))
-    await handle.signal(ReviewWorkflow.approve, Approval(args.decision, args.by, args.note))
+    await handle.signal(ReviewWorkflow.approve, Approval(args.decision, args.by, args.note, args.finding))
     print(f"Sent {args.decision!r} by {args.by} to {handle.id}")
 
 

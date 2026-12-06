@@ -19,7 +19,7 @@ import tree_sitter_python
 from tree_sitter import Language, Node, Parser
 
 from reviewer.harness import Tool
-from reviewer.tools import git, resolve_commit, safe_path, target_repo
+from reviewer.tools import diff_text, git, resolve_commit, safe_path, target_repo
 
 PARSER = Parser(Language(tree_sitter_python.language()))
 PACK_LIMIT = 12_000
@@ -122,7 +122,7 @@ def find_callers_tool(commit: str, repo: Path | None = None) -> Tool:
 
 def changed_lines(sha: str, repo: Path) -> dict[str, dict]:
     """{file: {"added": {new line numbers}, "removed": [(new position, old text)]}}."""
-    diff = git(repo, "show", "--unified=0", "--no-color", "--format=", sha).stdout
+    diff = diff_text(sha, repo, "--unified=0")  # Chapter 9: sha may be a base...head range
     files: dict[str, dict] = {}
     current = None
     for line in diff.splitlines():
@@ -171,7 +171,7 @@ def build_pack(commit: str, repo: Path | None = None, limit: int = PACK_LIMIT) -
     sha = resolve_commit(commit, repo)
     sections = []
     # Smallest changes first, so a 6,000-line data file cannot push them past the cap.
-    for file, change in sorted(changed_lines(sha, repo).items(), key=lambda kv: len(kv[1]["added"])):
+    for file, change in sorted(changed_lines(commit, repo).items(), key=lambda kv: len(kv[1]["added"])):
         source = git(repo, "show", f"{sha}:{safe_path(file, repo)}").stdout
         loose, seen = [], set()
         parsed = functions(source) if file.endswith(".py") else []

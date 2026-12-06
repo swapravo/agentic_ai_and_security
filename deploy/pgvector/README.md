@@ -9,7 +9,7 @@ use a small `finding_memory` table here.
 From `deploy/pgvector/` (it never overwrites an existing file):
 
 ```bash
-[ -f .env ] || printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 16)" > .env
+[ -f .env ] || printf 'PGVECTOR_PASSWORD=%s\n' "$(openssl rand -hex 16)" > .env
 ```
 
 ```bash

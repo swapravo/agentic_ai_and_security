@@ -65,6 +65,9 @@ class Approval:
     decision: str  # "block" | "accept_risk"
     by: str
     note: str = ""
+    # Chapter 9: the findings whose risk is accepted (ids from the report); the CI gate
+    # treats each as an override. A default keeps older workflow histories readable.
+    finding_ids: list[str] = field(default_factory=list)
 
 
 class SimulatedRateLimit(Exception):

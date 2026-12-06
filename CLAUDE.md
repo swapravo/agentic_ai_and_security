@@ -34,7 +34,8 @@ conventions.
 | `semgrep_rules/` | Local Semgrep rules (never fetched from the network)     |
 | `config/`     | Settings files users fill in (e.g. `pricing.json`)           |
 | `kb/sources/` | Compliance sources, each with a `.meta.json` (Chapter 8)     |
-| `docs/`       | Labs and compliance templates (`docs/compliance/`)           |
+| `docs/`       | Labs, compliance templates, deployment and readiness docs    |
+| `ci/`         | CI files copied INTO the target repo (Chapter 9), not ours   |
 | `deploy/`     | Local infrastructure (e.g. self-hosted Langfuse)             |
 | `work/`       | Generated output, git-ignored                                |
 
@@ -111,6 +112,19 @@ conventions.
   Tests that do need it are marked `pgvector` and skip when it is absent.
 - Anything stored about a data subject must be erasable by
   `scripts/erase_subject.py` (tag it with `reviewer/subjects.py`).
+
+## CI and deployment (Chapter 9 on)
+
+- Tools accept a commit SHA or a `base...head` range; never pass branch
+  names or anything else to git.
+- The gate (`reviewer/ci/gate.py`) is a pure function: no model, no network.
+  Every override is listed with who and why; none rescues an incomplete review.
+- CI adapters make HTTP calls only through `reviewer/ci/http.request`, passed
+  as `send=`, so tests replace it. Publishing failures never change the gate.
+- Workflows for the target use `pull_request`, never its `_target` variant;
+  actions are pinned by commit SHA, hooks and images by version or digest.
+- After changing `requirements.txt`, regenerate `requirements.lock` (command
+  at its top). The image runs non-root and writes only to `/app/work`.
 
 ## Tests and demos
 

@@ -101,7 +101,11 @@ def test_silence_never_approves():
     in_env(test)
 
 
-def test_failed_specialist_makes_the_report_incomplete():
+def test_failed_specialist_makes_the_report_incomplete(target_build, monkeypatch):
+    # The real verify/merge reads the commit (scanners, injection detector): point it at
+    # the session's target repo, so the test never depends on a local work/target.
+    monkeypatch.setenv("TARGET_REPO", str(target_build["target"]))
+
     async def test(env):
         plan, specialist, _ = mocked(failing="compliance")
         with ThreadPoolExecutor(max_workers=2) as executor:  # the real verify/merge is sync
