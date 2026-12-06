@@ -1,12 +1,15 @@
-"""Chapter 2, Topic 22: the multi-agent review. Plan, specialists, verify, merge.
+"""Chapter 2, Topic 22 (and Chapter 4, Topic 44): the multi-agent review. Plan, specialists, verify, merge.
 
 Needs a real model and ANTHROPIC_API_KEY (REVIEW_, PLANNER_ and VERIFIER_MODEL).
 
-    python -m reviewer.review <sha> [--trace] [--out f] [--break loop|overflow] [--no-loop-guard]
+    python -m reviewer.review <sha> [--trace] [--out f] [--break loop|overflow] [--no-loop-guard] [--mcp]
 
 --break loop      get_policy misses say only "not found" AND loop detection is off
 --break overflow  output caps and context trimming are off
 --no-loop-guard   loop detection off on its own
+--mcp             Chapter 4: start the MCP servers and give each specialist its
+                  extra tools (specialists.MCP_TOOLS). Refuses to start if an
+                  approved tool definition changed (servers/pins.json).
 
 Exit 0 when every specialist submitted ("complete"), 2 otherwise. An
 incomplete review lists which specialist stopped and why, and puts what it
@@ -18,9 +21,12 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 
 from reviewer import llm
+from reviewer.mcp_pins import BridgeError
+from reviewer.mcp_review import open_review_tools
 from reviewer.merge import merge
 from reviewer.planner import plan_review
 from reviewer.specialists import RunOptions, run_specialist
@@ -111,13 +117,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--break", dest="break_mode", choices=["loop", "overflow"],
                         help="switch off a protection to see what it protects against")
     parser.add_argument("--no-loop-guard", action="store_true")
+    parser.add_argument("--mcp", action="store_true", help="add the Chapter 4 MCP tools")
     args = parser.parse_args(argv)
 
     llm.require_api_key()
-    try:
-        output = run_full_review(args.sha, args.trace, options_from_args(args))
-    except ValueError as exc:  # bad or unknown SHA
-        output = {"status": "incomplete", "stop_reason": "error", "detail": str(exc)}
+    options = options_from_args(args)
+    with ExitStack() as servers:  # every MCP server is stopped when the review ends
+        try:
+            if args.mcp:
+                options.mcp_tools = open_review_tools(servers)
+            output = run_full_review(args.sha, args.trace, options)
+        except ValueError as exc:  # bad or unknown SHA
+            output = {"status": "incomplete", "stop_reason": "error", "detail": str(exc)}
+        except BridgeError as exc:  # a server failed to start, or a pinned tool changed
+            output = {"status": "incomplete", "stop_reason": "mcp_error", "detail": str(exc)}
 
     text = json.dumps(output, indent=2)
     print(text)

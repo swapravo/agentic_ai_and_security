@@ -87,8 +87,11 @@ def build(target: Path | None = None, key_path: Path = DEFAULT_KEY) -> dict:
     """Build the repo and answer key; return {"target", "base", "seeds"}."""
     target = target or target_path()
     reset_dir(target)
+    # app_context.json is served by the Chapter 4 app-context MCP server and
+    # stays out of the reviewed repo, so a commit cannot rewrite its own rules.
     shutil.copytree(TEMPLATE, target, dirs_exist_ok=True,
-                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.db"))
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.db",
+                                                  "app_context.json"))
     git(target, "init", "-q", "-b", "main")
     base = commit(target, BASE_MESSAGE, 0)
 

@@ -1,1 +1,1 @@
-"""Chapter 0 (course setup): MCP servers the review agent connects to. Added in later chapters."""
+"""Chapter 4, Topic 37: the MCP servers the review agent connects to over stdio."""

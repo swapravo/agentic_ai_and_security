@@ -1,8 +1,11 @@
-"""Chapter 2, Topic 16: specialists, each with its own prompt, tools and budget.
+"""Chapter 2, Topic 16 (and Chapter 4, Topic 44): specialists, each with its own prompt, tools and budget.
 
 A specialist is the Chapter 1 agent with a narrower job. Each run gets a
 fresh registry built from its allow-list and a fresh message list, so one
 specialist never sees another's context (or another's mistakes).
+
+Chapter 4: with --mcp, each allow-list grows by MCP_TOOLS. Without it,
+nothing here changes.
 """
 
 from __future__ import annotations
@@ -11,8 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from reviewer.harness import CONTEXT_LIMIT, Budget, Hooks, Registry, Step, run_agent
-from reviewer.prompts import COMPLIANCE_SYSTEM, SECURITY_SYSTEM, make_task
+from reviewer.harness import CONTEXT_LIMIT, Budget, Hooks, Registry, Step, Tool, run_agent
+from reviewer.prompts import COMPLIANCE_SYSTEM, MCP_HINTS, SECURITY_SYSTEM, make_task
 from reviewer.schema import SUBMIT_SPEC, make_validator
 from reviewer.tools import make_policy_tool, make_reader, make_tools, policy_sections
 
@@ -21,6 +24,14 @@ SPECIALISTS = {
                  "max_steps": 12, "max_tokens": 150_000},
     "compliance": {"system": COMPLIANCE_SYSTEM, "tools": ["get_diff", "read_file", "get_policy"],
                    "max_steps": 10, "max_tokens": 120_000},
+}
+
+# Chapter 4, Topic 44: extra tools from MCP servers. Read-only tools only:
+# no specialist ever gets repo__comment_on_commit or tickets__create_issue.
+MCP_TOOLS = {
+    "security": ["scanner__scan_files", "scanner__get_rule", "cve__lookup_package",
+                 "app__get_route_policy", "tickets__search_issues"],
+    "compliance": ["app__get_field_classification", "tickets__search_issues"],
 }
 
 
@@ -33,6 +44,7 @@ class RunOptions:
     bare_policy_miss: bool = False    # get_policy misses say only "not found"
     loop_guard: bool = True           # repeat and cycle detection
     context_limit: int | None = CONTEXT_LIMIT
+    mcp_tools: dict[str, Tool] | None = None  # Chapter 4 --mcp: bridged tools by name
 
 
 def require_policy_citation(validate: Callable) -> Callable:
@@ -59,11 +71,16 @@ def run_specialist(name: str, commit: str, brief: str, on_step: Callable[[Step],
     spec, options = SPECIALISTS[name], options or RunOptions()
     pool = {tool.name: tool for tool in make_tools(commit, options.repo, caps=options.caps)}
     pool["get_policy"] = make_policy_tool(options.bare_policy_miss)
+    names, system = list(spec["tools"]), spec["system"]
+    if options.mcp_tools:
+        pool.update(options.mcp_tools)
+        names += MCP_TOOLS[name]
+        system += MCP_HINTS[name]
 
     registry = Registry()  # fresh per run: only this specialist's tools
-    for tool_name in spec["tools"]:
+    for tool_name in names:
         registry.register(pool[tool_name])
-    allowed = set(spec["tools"])
+    allowed = set(names)
     hooks = Hooks(allowed) if options.loop_guard else \
         Hooks(allowed, max_repeats=10**9, detect_cycles=False)
 
@@ -74,7 +91,7 @@ def run_specialist(name: str, commit: str, brief: str, on_step: Callable[[Step],
                     max_tokens=min(spec["max_tokens"], max_tokens or spec["max_tokens"]))
     task = make_task(commit) + (f"\n\nBrief from the planner: {brief}" if brief else "")
 
-    run = run_agent(spec["system"], task, registry, SUBMIT_SPEC, validate, budget, hooks,
+    run = run_agent(system, task, registry, SUBMIT_SPEC, validate, budget, hooks,
                     on_step=on_step, trace=trace, trim_keep=4 if options.trim else None,
                     context_limit=options.context_limit)
     return {"specialist": name, "stop_reason": run.stop_reason, "report": run.report,

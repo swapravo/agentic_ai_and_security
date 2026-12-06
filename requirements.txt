@@ -4,6 +4,7 @@ python-dotenv
 pytest
 flask
 temporalio
-mcp
+mcp>=2.3,<3
 bandit
 pyyaml
+packaging

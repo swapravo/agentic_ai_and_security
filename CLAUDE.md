@@ -65,6 +65,16 @@ conventions.
 - `work/seeds.json` is the answer key; `scripts/sha.py` and `scripts/score.py`
   read it.
 
+## MCP servers (Chapter 4 on)
+
+- Servers in `servers/` use the stdio transport and run offline. They log to
+  stderr only; stdout belongs to the protocol.
+- Servers never import the `reviewer` package (it loads `.env`). Shared
+  helpers live in `servers/common.py`.
+- The agent gets MCP tools only through `reviewer/mcp_bridge.py` and an
+  explicit allow-list. Permissions never come from server annotations such as
+  `readOnlyHint`. Write tools are listed in the server's `ServerSpec.writes`.
+
 ## Tests and demos
 
 - Tests must pass offline with no API key, using `tests/fakes.py`

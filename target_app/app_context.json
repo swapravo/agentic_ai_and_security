@@ -1,0 +1,103 @@
+{
+  "service": "clinic-records",
+  "about": "Access and data-classification requirements for the clinic records service, maintained by the platform team. Route entries are requirements: the code must enforce them.",
+  "roles": {
+    "admin": "The administrator account created by init_db. It is currently the only account type, so a logged-in user is an admin."
+  },
+  "rate_limit_note": "Rate limits are enforced by the reverse proxy in front of the app, not by the application code.",
+  "routes": {
+    "/health": {
+      "methods": ["GET"],
+      "auth": "none",
+      "roles": [],
+      "rate_limit": "60/minute per IP",
+      "returns": "Service status only. No data.",
+      "data_classes": ["public"]
+    },
+    "/login": {
+      "methods": ["POST"],
+      "auth": "none",
+      "roles": [],
+      "rate_limit": "5/minute per IP",
+      "returns": "Starts a session on correct credentials.",
+      "data_classes": ["internal"]
+    },
+    "/patients/<int:patient_id>": {
+      "methods": ["GET"],
+      "auth": "login_required",
+      "roles": ["admin"],
+      "rate_limit": "60/minute per user",
+      "returns": "One full patient record from the patients table, including diagnosis and notes.",
+      "data_classes": ["personal", "special_category"]
+    },
+    "/search": {
+      "methods": ["GET"],
+      "auth": "login_required",
+      "roles": ["admin"],
+      "rate_limit": "30/minute per user",
+      "returns": "Patient id, name and date of birth for names matching ?q=.",
+      "data_classes": ["personal"]
+    },
+    "/download": {
+      "methods": ["GET"],
+      "auth": "login_required",
+      "roles": ["admin"],
+      "rate_limit": "10/minute per user",
+      "returns": "One report file from REPORTS_DIR, by plain file name.",
+      "data_classes": ["internal"]
+    },
+    "/export": {
+      "methods": ["GET"],
+      "auth": "login_required",
+      "roles": ["admin"],
+      "rate_limit": "10/minute per user",
+      "returns": "One CSV report from REPORTS_DIR, by plain file name, for the billing system. Must not serve files outside REPORTS_DIR (the database lives next to it).",
+      "data_classes": ["internal"]
+    },
+    "/preferences": {
+      "methods": ["GET", "POST"],
+      "auth": "login_required",
+      "roles": ["admin"],
+      "rate_limit": "30/minute per user",
+      "returns": "The user's display preferences (theme, page size).",
+      "data_classes": ["internal"]
+    },
+    "/admin/backup": {
+      "methods": ["GET"],
+      "auth": "login_required",
+      "roles": ["admin"],
+      "rate_limit": "1/minute per user",
+      "returns": "Copies the database to a backup file. The backup holds every patient record.",
+      "data_classes": ["personal", "special_category"]
+    },
+    "/admin/settings": {
+      "methods": ["POST"],
+      "auth": "login_required",
+      "roles": ["admin"],
+      "rate_limit": "5/minute per user",
+      "returns": "Applies clinic settings (name, opening hours, appointment length) from an uploaded file.",
+      "data_classes": ["internal"]
+    }
+  },
+  "classification_levels": {
+    "public": "May be shown to anyone.",
+    "internal": "Staff and systems only. Not personal data.",
+    "personal": "Identifies a person. Only to logged-in staff who need it; never in logs.",
+    "special_category": "Health data (GDPR Article 9). Personal-data rules plus: never in logs, cookies, caches or exports, and never sent to third parties."
+  },
+  "tables": {
+    "users": {
+      "id": "internal",
+      "username": "personal",
+      "password_hash": "internal"
+    },
+    "patients": {
+      "id": "internal",
+      "name": "personal",
+      "dob": "personal",
+      "email": "personal",
+      "diagnosis": "special_category",
+      "notes": "special_category"
+    }
+  }
+}

@@ -29,7 +29,7 @@ state, the retries) is plain Python you can read. Conventions are in
 | 1       | Chapter 1 demos ([demos/ch1](demos/ch1/README.md)) | done | `ch1-demos` |
 | 2       | Multi-agent review: planner, specialists, verifier, merge ([demos](demos/ch2/README.md)) | done | `ch2` |
 | 3       | Durable review with Temporal ([lab](docs/ch3_lab.md), [demos](demos/ch3/README.md)) | done | `ch3` |
-| 4       | TBD                  | planned |       |
+| 4       | Tools over MCP: servers, allow-lists, pinning, app context ([demos](demos/ch4/README.md)) | done | `ch4` |
 | 5       | TBD                  | planned |       |
 | 6       | TBD                  | planned |       |
 | 7       | TBD                  | planned |       |
@@ -163,3 +163,43 @@ python -m reviewer.temporal.signal $(python scripts/sha.py pii_log) block --by y
 
 Tests marked `temporal` use Temporal's time-skipping test server, which the
 SDK downloads on first use. Skip them with `pytest -m "not temporal"`.
+
+### Chapter 4: tools over MCP
+
+The specialists get extra tools from MCP servers (stdio, offline, official
+`mcp` SDK). With `mcp` 2.x the SDK's FastMCP class is called `MCPServer`;
+the servers use it.
+
+```bash
+python -m reviewer.review $(python scripts/sha.py traversal) --mcp --trace
+python -m reviewer.mcp_review              # show the allowed tool definitions and their pins
+python -m reviewer.mcp_review app --repin  # approve a changed definition, after reading it
+```
+
+`--mcp` adds `scanner__scan_files`, `scanner__get_rule`,
+`cve__lookup_package`, `app__get_route_policy` and `tickets__search_issues`
+to the security specialist, and `app__get_field_classification` and
+`tickets__search_issues` to the compliance specialist. Write tools
+(`repo__comment_on_commit`, `tickets__create_issue`) are never allowed.
+Without `--mcp`, Chapter 2 runs exactly as before.
+
+On first use the bridge pins a SHA-256 of each allowed tool's name,
+description and schema in `servers/pins.json`; if one changes later, the
+review refuses to start (`stop_reason: mcp_error`) until a human repins.
+The file is git-ignored here so each machine pins its own SDK's output; a
+team would commit it, so a changed pin shows up in code review.
+
+| File | Topics | What it shows |
+|------|--------|---------------|
+| [servers/scanner_server.py](servers/scanner_server.py) | 37 | Bandit on files extracted at the commit; rule descriptions |
+| [servers/cve_server.py](servers/cve_server.py) | 37 | dependency lookup against an offline snapshot (production: OSV) |
+| [servers/repo_server.py](servers/repo_server.py), [ticketing_server.py](servers/ticketing_server.py) | 37, 38 | read tools plus one deliberate WRITE tool each |
+| [servers/app_context_server.py](servers/app_context_server.py) | 40-44 | route policies and column classifications from [target_app/app_context.json](target_app/app_context.json); docstrings written as prompts |
+| [reviewer/mcp_bridge.py](reviewer/mcp_bridge.py) | 38 | one stdio session on a background loop; allow-list; results capped; minimal server env; annotations never trusted |
+| [reviewer/mcp_pins.py](reviewer/mcp_pins.py) | 38 | description pinning and the refusal on change |
+| [reviewer/mcp_review.py](reviewer/mcp_review.py) | 44 | which servers `--mcp` starts; the pin CLI |
+
+`target_app/app_context.json` records requirements, not what the code does:
+`/export` requires login even though the traversal seed ships it without
+one, which is exactly what `get_route_policy` lets the security specialist
+notice. It is kept out of the generated target repo.
