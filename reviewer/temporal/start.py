@@ -1,10 +1,14 @@
-"""Chapter 3, Topics 27 and 34: start a review workflow and wait for its result.
+"""Chapter 3, Topics 27 and 34 (Chapter 6, Topic 56): start a review workflow and wait for its result.
 
 Needs a running Temporal server and worker (docs/ch3_lab.md).
 
     python -m reviewer.temporal.start <sha> [--approval-timeout 2m]
 
 Exit 0 when the review is complete and nothing is blocked; 2 otherwise.
+
+Chapter 6: the starter owns the review's root span. Its W3C trace context
+goes into the workflow input, so the worker's activity spans join the same
+trace. The root span stays open until the result (and any approval) is in.
 """
 
 from __future__ import annotations
@@ -17,6 +21,7 @@ import sys
 
 from temporalio.client import Client, WorkflowHandle
 
+from reviewer import telemetry
 from reviewer.temporal.activities import ReviewRequest
 from reviewer.temporal.workflow import TASK_QUEUE, ReviewWorkflow, workflow_id
 from reviewer.tools import check_commit, resolve_commit, target_repo
@@ -46,7 +51,8 @@ async def connect() -> Client:
 
 
 async def start_review(client: Client, commit: str, approval_timeout: float) -> WorkflowHandle:
-    return await client.start_workflow(ReviewWorkflow.run, ReviewRequest(commit, approval_timeout),
+    request = ReviewRequest(commit, approval_timeout, telemetry.inject())
+    return await client.start_workflow(ReviewWorkflow.run, request,
                                        id=workflow_id(commit), task_queue=TASK_QUEUE)
 
 
@@ -62,9 +68,11 @@ async def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     commit = full_sha(args.sha)
 
-    handle = await start_review(await connect(), commit, parse_duration(args.approval_timeout))
-    print(f"Started workflow {handle.id}. Waiting for the result...", file=sys.stderr)
-    report = await handle.result()
+    with telemetry.span("review", telemetry.review_attributes(commit)) as root:
+        handle = await start_review(await connect(), commit, parse_duration(args.approval_timeout))
+        print(f"Started workflow {handle.id}. Waiting for the result...", file=sys.stderr)
+        report = await handle.result()
+        telemetry.record_review_result(root, report)
     print(json.dumps(report, indent=2))
     print(f"gate: {'PASS' if gate(report) else 'BLOCK'}", file=sys.stderr)
     return 0 if gate(report) else 2

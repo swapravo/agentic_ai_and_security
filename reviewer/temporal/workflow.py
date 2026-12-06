@@ -4,6 +4,10 @@ Workflow code must be deterministic: on replay Temporal re-runs it against
 the recorded history and expects the same decisions. So no clock, no
 randomness and no I/O here (use workflow.now() for time); all of that lives
 in activities, whose results come back from the history on replay.
+
+Chapter 6, Topic 56: no spans are created here (a span reads the clock and
+exports over the network). The trace context is copied from the request
+into each activity's input as plain data; the activities open the spans.
 """
 
 from __future__ import annotations
@@ -66,7 +70,8 @@ class ReviewWorkflow:
         self.status = "reviewing"  # Topic 31: specialists in parallel
         outcomes = await asyncio.gather(*[
             workflow.execute_activity(
-                specialist_activity, SpecialistTask(name, request.commit, plan["briefs"][name]),
+                specialist_activity, SpecialistTask(name, request.commit, plan["briefs"][name],
+                                                  request.trace_context),
                 start_to_close_timeout=timedelta(minutes=10),
                 heartbeat_timeout=timedelta(seconds=30), retry_policy=RETRY)
             for name in plan["specialists"]], return_exceptions=True)
@@ -74,7 +79,7 @@ class ReviewWorkflow:
 
         self.status = "verifying"
         report = await workflow.execute_activity(
-            verify_and_merge_activity, VerifyTask(request.commit, plan, results),
+            verify_and_merge_activity, VerifyTask(request.commit, plan, results, request.trace_context),
             start_to_close_timeout=timedelta(minutes=10), retry_policy=RETRY)
 
         if report["max_severity"] in BLOCKING:

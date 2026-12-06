@@ -49,7 +49,7 @@ def test_activities_turn_sdk_retries_off(monkeypatch):
 @pytest.mark.parametrize("attempt, raises", [(1, True), (2, True), (3, False)])
 def test_fake_rate_limits_lab_aid(attempt, raises, monkeypatch):
     monkeypatch.setenv("FAKE_RATE_LIMITS", "2")
-    monkeypatch.setattr(activities, "run_specialist", lambda *a: {"specialist": "security"})
+    monkeypatch.setattr(activities, "run_specialist", lambda *a, **k: {"specialist": "security"})
     env = ActivityEnvironment()
     env.info = dataclasses.replace(env.info, attempt=attempt)
     task = SpecialistTask("security", "abc1234", "")
@@ -63,7 +63,7 @@ def test_fake_rate_limits_lab_aid(attempt, raises, monkeypatch):
 def test_specialist_heartbeats_with_the_step_number(monkeypatch):
     beats = []
 
-    def fake_specialist(name, commit, brief, on_step):
+    def fake_specialist(name, commit, brief, on_step, attempt=1):
         for n in (1, 2, 3):
             on_step(type("Step", (), {"n": n})())
         return {"specialist": name}

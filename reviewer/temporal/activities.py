@@ -1,8 +1,12 @@
-"""Chapter 3, Topics 27, 29 and 30: the review's steps as Temporal activities.
+"""Chapter 3, Topics 27, 29 and 30 (Chapter 6, Topic 56): the review's steps as Temporal activities.
 
 Activities are where the non-deterministic work lives: model calls, git, the
 clock. Temporal records each activity's result in the workflow history, so
 after a crash a finished activity is never run (or paid for) again.
+
+Chapter 6: each task carries the W3C trace context the workflow copied from
+the starter, so every activity's span is a child of the review's root span,
+and the attempt number shows which spans were retries.
 """
 
 from __future__ import annotations
@@ -11,14 +15,14 @@ import contextlib
 import contextvars
 import os
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 
 import anthropic
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from reviewer import llm
+from reviewer import llm, telemetry
 from reviewer.planner import plan_review
 from reviewer.review import finish_review
 from reviewer.specialists import run_specialist
@@ -30,6 +34,7 @@ KEEP_ALIVE_SECONDS = 10
 class ReviewRequest:
     commit: str
     approval_timeout_seconds: float = 24 * 60 * 60
+    trace_context: dict = field(default_factory=dict)  # Chapter 6: W3C traceparent, as data
 
 
 @dataclass
@@ -37,6 +42,7 @@ class SpecialistTask:
     name: str
     commit: str
     brief: str
+    trace_context: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -44,6 +50,7 @@ class VerifyTask:
     commit: str
     plan: dict
     results: list[dict]
+    trace_context: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -93,29 +100,45 @@ def keep_alive(last_step: list[int]):
         stop.set()
 
 
+@contextlib.contextmanager
+def activity_span(carrier: dict):
+    """A span for this activity attempt, parented on the context the workflow passed in."""
+    info = activity.info()
+    with telemetry.span(f"activity {info.activity_type}", parent=telemetry.extract(carrier),
+                        **{"temporal.activity": info.activity_type, "temporal.attempt": info.attempt,
+                           "temporal.workflow_id": info.workflow_id}) as span:
+        try:
+            yield span
+        finally:
+            telemetry.flush()  # the worker may be killed next (the Chapter 3 lab does)
+
+
 @activity.defn
 def plan_activity(request: ReviewRequest) -> dict:
-    return _call(plan_review, request.commit)
+    with activity_span(request.trace_context):
+        return _call(plan_review, request.commit)
 
 
 @activity.defn
 def specialist_activity(task: SpecialistTask) -> dict:
     attempt = activity.info().attempt
-    fake_limits = int(os.environ.get("FAKE_RATE_LIMITS") or 0)
-    activity.logger.info(f"specialist {task.name}: attempt {attempt}")
-    if attempt <= fake_limits:
-        raise SimulatedRateLimit(f"LAB AID: simulated rate limit on attempt {attempt} "
-                                 f"(FAKE_RATE_LIMITS={fake_limits})")
-    last_step = [0]
+    with activity_span(task.trace_context):  # failed attempts get a span too
+        fake_limits = int(os.environ.get("FAKE_RATE_LIMITS") or 0)
+        activity.logger.info(f"specialist {task.name}: attempt {attempt}")
+        if attempt <= fake_limits:
+            raise SimulatedRateLimit(f"LAB AID: simulated rate limit on attempt {attempt} "
+                                     f"(FAKE_RATE_LIMITS={fake_limits})")
+        last_step = [0]
 
-    def on_step(step) -> None:
-        last_step[0] = step.n
-        activity.heartbeat(step.n)  # Topic 27: "still alive, at step n"
+        def on_step(step) -> None:
+            last_step[0] = step.n
+            activity.heartbeat(step.n)  # Topic 27: "still alive, at step n"
 
-    with keep_alive(last_step):
-        return _call(run_specialist, task.name, task.commit, task.brief, on_step)
+        with keep_alive(last_step):
+            return _call(run_specialist, task.name, task.commit, task.brief, on_step, attempt=attempt)
 
 
 @activity.defn
 def verify_and_merge_activity(task: VerifyTask) -> dict:
-    return _call(finish_review, task.commit, task.plan, task.results)
+    with activity_span(task.trace_context):
+        return _call(finish_review, task.commit, task.plan, task.results)

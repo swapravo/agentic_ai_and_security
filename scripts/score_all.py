@@ -68,7 +68,7 @@ def write_csv(path: Path, rows: list[dict]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    from reviewer import llm
+    from reviewer import faults, llm
     from reviewer.mcp_review import open_review_tools
     from reviewer.review import run_full_review
     from reviewer.specialists import RunOptions
@@ -81,6 +81,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     llm.require_api_key()
+    faults.from_env()
     key = load_key()
     wanted = set(args.seeds.split(",")) if args.seeds else {e["id"] for e in key}
     results = []

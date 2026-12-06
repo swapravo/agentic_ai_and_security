@@ -1,4 +1,4 @@
-"""Chapters 0-2 (test setup): shared fixtures.
+"""Chapters 0-2 and 6 (test setup): shared fixtures.
 
 The target repo is built once per test session in a temp dir, so tests never
 touch work/ and always see the seeds as they are in this checkout.
@@ -7,8 +7,9 @@ touch work/ and always see the seeds as they are in this checkout.
 import json
 
 import pytest
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from reviewer import llm
+from reviewer import llm, telemetry
 from scripts import make_target_repo
 
 
@@ -36,3 +37,17 @@ def fake_model(monkeypatch):
 
     yield install
     llm.reset_client()
+
+
+@pytest.fixture(autouse=True)
+def spans(tmp_path, monkeypatch):
+    """Chapter 6: every test traces into memory, never into work/spans.jsonl or Langfuse.
+
+    The env vars cover demos the tests run as subprocesses: their spans go to a
+    temp file, and an empty LANGFUSE_HOST wins over any value in .env."""
+    monkeypatch.setenv("TRACE_FILE", str(tmp_path / "spans.jsonl"))
+    monkeypatch.setenv("LANGFUSE_HOST", "")
+    monkeypatch.setenv("TRACE_CONTENT", "off")
+    exporter = InMemorySpanExporter()
+    telemetry.use_exporters([exporter])
+    yield exporter

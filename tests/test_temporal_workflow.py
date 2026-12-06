@@ -14,6 +14,7 @@ from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
+from reviewer import telemetry
 from reviewer.temporal.activities import (Approval, ReviewRequest, SpecialistTask, VerifyTask,
                                           verify_and_merge_activity)
 from reviewer.temporal.start import start_review
@@ -115,8 +116,10 @@ def test_failed_specialist_makes_the_report_incomplete():
     in_env(test)
 
 
-def test_real_activities_survive_simulated_rate_limits(target_build, fake_model, monkeypatch):
-    """End to end: real activities, scripted model, FAKE_RATE_LIMITS=2."""
+def test_real_activities_survive_simulated_rate_limits(target_build, fake_model, monkeypatch, spans):
+    """End to end: real activities, scripted model, FAKE_RATE_LIMITS=2.
+
+    Chapter 6: every attempt's span joins the starter's trace, with its attempt number."""
     from reviewer.temporal.activities import plan_activity, specialist_activity
     from tests.helpers import report, tool_turn
 
@@ -131,13 +134,24 @@ def test_real_activities_survive_simulated_rate_limits(target_build, fake_model,
             async with Worker(env.client, task_queue=TASK_QUEUE, workflows=[ReviewWorkflow],
                               activities=[plan_activity, specialist_activity, verify_and_merge_activity],
                               activity_executor=executor):
-                handle = await start_review(env.client, sha, 120)
-                result = await handle.result()
+                with telemetry.span("review") as root:
+                    handle = await start_review(env.client, sha, 120)
+                    result = await handle.result()
                 history = await handle.fetch_history()
         assert result["status"] == "complete" and result["max_severity"] == "none"
         started = [e.activity_task_started_event_attributes.attempt for e in history.events
                    if e.HasField("activity_task_started_event_attributes")]
         assert started == [1, 3, 1]  # plan, specialist (third attempt), verify/merge
+        finished = spans.get_finished_spans()
+        assert {s.context.trace_id for s in finished} == {root.context.trace_id}
+        attempts = [(s.attributes["temporal.activity"], s.attributes["temporal.attempt"])
+                    for s in finished if s.name.startswith("activity ")]
+        assert sorted(attempts) == [("plan_activity", 1), ("specialist_activity", 1),
+                                    ("specialist_activity", 2), ("specialist_activity", 3),
+                                    ("verify_and_merge_activity", 1)]
+        assert all(s.parent.span_id == root.context.span_id for s in finished if s.name.startswith("activity "))
+        (specialist,) = [s for s in finished if s.name == "specialist security"]
+        assert specialist.attributes["specialist.attempt"] == 3
         assert len(client.requests) == 3  # the failed attempts never reached the model
     try:
         in_env(test)

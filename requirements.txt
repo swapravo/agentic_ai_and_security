@@ -11,3 +11,5 @@ packaging
 tree-sitter==0.27.0
 tree-sitter-python==0.25.0
 jsonschema
+opentelemetry-sdk>=1.40,<2
+opentelemetry-exporter-otlp-proto-http>=1.40,<2

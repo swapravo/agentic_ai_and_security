@@ -1,6 +1,8 @@
-"""Chapter 2, Topic 22 (Chapter 4, Topic 44; Chapter 5, Topics 51d-52): the multi-agent review.
+"""Chapter 2, Topic 22 (Chapter 4, Topic 44; Chapter 5, Topics 51d-52; Chapter 6, Topic 55): the review.
 
-Plan, specialists, verify, scanner cross-check, merge.
+Plan, specialists, verify, scanner cross-check, merge. Chapter 6: each review
+is one trace (reviewer/telemetry.py); its id is in the output as "trace_id".
+BREAK=mystery in the environment switches on one hidden fault (reviewer/faults.py).
 
 Needs a real model and ANTHROPIC_API_KEY (REVIEW_, PLANNER_ and VERIFIER_MODEL).
 
@@ -28,7 +30,7 @@ import sys
 from contextlib import ExitStack
 from pathlib import Path
 
-from reviewer import llm
+from reviewer import faults, llm, telemetry
 from reviewer.mcp_pins import BridgeError
 from reviewer.mcp_review import open_review_tools
 from reviewer.merge import merge
@@ -50,6 +52,13 @@ def log(trace: bool, message: str) -> None:
 
 def run_full_review(commit: str, trace: bool = False, options: RunOptions | None = None,
                     ceiling: int = REVIEW_TOKEN_CEILING) -> dict:
+    with telemetry.span("review", telemetry.review_attributes(commit)) as root:
+        output = _review(commit, trace, options, ceiling)
+        telemetry.record_review_result(root, output)
+        return output
+
+
+def _review(commit: str, trace: bool, options: RunOptions | None, ceiling: int) -> dict:
     options = options or RunOptions()
     plan = plan_review(commit, options.repo)
     used = plan["tokens"]
@@ -84,15 +93,20 @@ def finish_review(commit: str, plan: dict, results: list[dict], repo: Path | Non
               "sources": sorted({r["specialist"], *(tools.get(i, "scanner") for i in f.get("signals", []))})}
              for r in results if r["report"] for f in r["report"]["findings"]]
     log(trace, f"== VERIFY: {len(found)} finding(s)")
-    confirmed, needs_human, rejected = verify(found, commit, repo,
-                                              max_tokens=max(ceiling - used, 0))
+    with telemetry.span("verify", **{"verify.findings": len(found)}) as span:
+        confirmed, needs_human, rejected = verify(found, commit, repo,
+                                                  max_tokens=max(ceiling - used, 0))
+        telemetry.set_attrs(span, **{"verify.confirmed": len(confirmed), "verify.rejected": len(rejected),
+                                     "verify.needs_human": len(needs_human)})
     used += sum(f["verification"]["tokens"] for f in confirmed + needs_human + rejected)
     # Topic 51d: a strong scanner hit nobody explained is a question for a human.
     disagreements = cross_check(signals, confirmed + needs_human)
     log(trace, f"== CROSS-CHECK: {len(disagreements)} scanner disagreement(s)")
     needs_human += disagreements
-    merged = merge([{**f, "status": "confirmed"} for f in confirmed] +
-                   [{**f, "status": "needs_human"} for f in needs_human])
+    with telemetry.span("merge", **{"merge.in": len(confirmed) + len(needs_human)}) as span:
+        merged = merge([{**f, "status": "confirmed"} for f in confirmed] +
+                       [{**f, "status": "needs_human"} for f in needs_human])
+        telemetry.set_attrs(span, **{"merge.out": len(merged["findings"])})
 
     incomplete = [{"specialist": r["specialist"], "stop_reason": r["stop_reason"],
                    "detail": r["detail"]} for r in results if r["stop_reason"] != "submitted"]
@@ -110,6 +124,7 @@ def finish_review(commit: str, plan: dict, results: list[dict], repo: Path | Non
         "specialists": [{"specialist": r["specialist"], "stop_reason": r["stop_reason"],
                          "tokens": r["tokens"]} for r in results],
         "usage": {"tokens": used, "ceiling": ceiling},
+        "trace_id": telemetry.current_trace_id(),  # look the review up in Langfuse
     })
     return output
 
@@ -138,6 +153,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     llm.require_api_key()
+    faults.from_env()  # Topic 59: BREAK=mystery
     options = options_from_args(args)
     with ExitStack() as servers:  # every MCP server is stopped when the review ends
         try:

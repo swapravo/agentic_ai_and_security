@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from temporalio.client import Client
 from temporalio.worker import Worker
 
-from reviewer import llm
+from reviewer import faults, llm
 from reviewer.temporal.activities import plan_activity, specialist_activity, verify_and_merge_activity
 from reviewer.temporal.workflow import TASK_QUEUE, ReviewWorkflow
 
@@ -28,6 +28,7 @@ def crash_on_ctrl_c() -> None:
 
 async def main() -> None:
     llm.require_api_key()
+    faults.from_env()  # Chapter 6, Topic 59: BREAK=mystery applies in the worker, where the work runs
     crash_on_ctrl_c()
     address = os.environ.get("TEMPORAL_ADDRESS", "localhost:7233")
     client = await Client.connect(address)

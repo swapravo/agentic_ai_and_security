@@ -1,4 +1,4 @@
-"""Chapter 1, Topics 3-7 (and Chapter 2, Topic 24 fixes): a minimal agent harness.
+"""Chapter 1, Topics 3-7 (Chapter 2, Topic 24 fixes; Chapter 6, Topic 55 tool spans): a minimal agent harness.
 
 The whole agent is one loop: ask the model, run the tools it asks for, feed
 the results back, repeat. Everything else here exists to make that loop safe
@@ -13,7 +13,7 @@ import sys
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from reviewer import llm
+from reviewer import llm, telemetry
 
 MAX_OUTPUT_TOKENS = 16_000
 # Topic 24: measured input above this ends the run cleanly as "context_overflow".
@@ -48,6 +48,15 @@ class Registry:
 
     def run(self, name: str, args: Any) -> str:
         """Always return a string: errors become observations, not crashes."""
+        # Chapter 6: one span per tool call. Args are summarised, never the output.
+        with telemetry.span(f"execute_tool {name}", {"gen_ai.tool.name": name,
+                                                     "tool.args": args_summary(args)}) as span:
+            output = self._run(name, args)
+            telemetry.set_attrs(span, **{"tool.output_chars": len(output),
+                                         "tool.error": output.startswith("ERROR")})
+            return output
+
+    def _run(self, name: str, args: Any) -> str:
         tool = self.tools.get(name)
         if tool is None:
             return f"ERROR: unknown tool {name!r}. Available tools: {', '.join(sorted(self.tools))}"
@@ -58,6 +67,11 @@ class Registry:
             return f"ERROR: bad arguments for {name}: {exc}. Expected: {expected}"
         except Exception as exc:  # the model can often recover; a crash cannot
             return f"ERROR: {type(exc).__name__}: {exc}"
+
+
+def args_summary(args: Any, limit: int = 200) -> str:
+    text = json.dumps(args, sort_keys=True, default=str)
+    return text if len(text) <= limit else text[:limit] + f"... ({len(text)} chars)"
 
 
 # Topic 7: hooks sit between the model's request and the tool.
@@ -219,7 +233,7 @@ def run_agent(system: str, task: str, registry: Registry, submit_spec: dict,
             run.detail = f"input over {context_limit} tokens even after trimming to the last result"
             return run
         try:
-            response = client.messages.create(max_tokens=MAX_OUTPUT_TOKENS, **request)
+            response = llm.call_model(client, max_tokens=MAX_OUTPUT_TOKENS, **request)
         except Exception as exc:
             # Other API errors belong to the caller's retry policy (Chapter 3).
             if not llm.is_context_overflow(exc):

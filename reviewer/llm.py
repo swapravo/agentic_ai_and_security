@@ -5,7 +5,8 @@ creation and model selection in one place means:
 
 - tests can swap in a fake client (set_client) and run offline;
 - Chapter 3 can turn off SDK retries (max_retries=0) so Temporal owns them;
-- no model name is ever hard-coded; each role reads it from the environment.
+- no model name is ever hard-coded; each role reads it from the environment;
+- Chapter 6: every model call gets a trace span (call_model) in one place.
 """
 
 from __future__ import annotations
@@ -15,6 +16,8 @@ import sys
 from typing import Any
 
 from dotenv import load_dotenv
+
+from reviewer import telemetry
 
 # Load .env once, at import. Real environment variables win over .env values,
 # so CI or a shell export can always override the file.
@@ -90,6 +93,18 @@ def model(role: str) -> str:
     return value
 
 
+def call_model(client: Any, **request: Any) -> Any:
+    """client.messages.create(**request) inside a span with model, tokens and stop reason."""
+    model_name = request.get("model", "")
+    with telemetry.span(f"chat {model_name}", {"gen_ai.operation.name": "chat",
+                                                "gen_ai.provider.name": "anthropic"}) as span:
+        telemetry.record_content(span, "gen_ai.prompt", request.get("messages"))
+        response = client.messages.create(**request)
+        telemetry.record_model_call(span, model_name, response.usage, response.stop_reason)
+        telemetry.record_content(span, "gen_ai.completion", response.content)
+        return response
+
+
 def require_api_key() -> None:
     """Exit with a clear message if ANTHROPIC_API_KEY is missing.
 
@@ -125,13 +140,13 @@ def forced_tool_call(role: str, system: str, messages: list[dict], tool: dict,
     client = get_client()
     request = {"model": model(role), "max_tokens": max_tokens, "messages": messages, "tools": [tool]}
     try:
-        response = client.messages.create(
-            **request, system=system, tool_choice={"type": "tool", "name": tool["name"]})
+        response = call_model(
+            client, **request, system=system, tool_choice={"type": "tool", "name": tool["name"]})
     except anthropic.BadRequestError as exc:
         if "tool_choice" not in str(exc):
             raise
-        response = client.messages.create(
-            **request, system=f"{system}\n\nAnswer only by calling the {tool['name']} tool.",
+        response = call_model(
+            client, **request, system=f"{system}\n\nAnswer only by calling the {tool['name']} tool.",
             tool_choice={"type": "auto"})
     tokens = response.usage.input_tokens + response.usage.output_tokens
     for block in response.content:

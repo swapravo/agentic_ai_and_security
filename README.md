@@ -31,7 +31,7 @@ state, the retries) is plain Python you can read. Conventions are in
 | 3       | Durable review with Temporal ([lab](docs/ch3_lab.md), [demos](demos/ch3/README.md)) | done | `ch3` |
 | 4       | Tools over MCP: servers, allow-lists, pinning, app context ([demos](demos/ch4/README.md)) | done | `ch4` |
 | 5       | Static code checker: AST context, scanner signals, CWE rubric, SARIF ([demos](demos/ch5/README.md)) | done | `ch5` |
-| 6       | TBD                  | planned |       |
+| 6       | Observability: OpenTelemetry traces, Langfuse, cost report, mystery fault ([demos](demos/ch6/README.md), [Langfuse](deploy/langfuse/README.md)) | done | `ch6` |
 | 7       | TBD                  | planned |       |
 | 8       | TBD                  | planned |       |
 | 9       | TBD                  | planned |       |
@@ -243,3 +243,45 @@ New seeds: `toctou` (CWE-367), `booking_race` (CWE-362), `async_race`
 `tests/data/sarif-2.1.0-subset.schema.json` is a schema written for this
 course that checks the structure the reviewer emits. It is not the official
 OASIS SARIF schema, which was not vendored.
+
+### Chapter 6: observability
+
+Every review is one OpenTelemetry trace: `review` > `plan`, `specialist <name>`
+(> `chat <model>`, `execute_tool <name>`), `verify`, `merge`. Spans always go
+to `work/spans.jsonl`, and also to Langfuse (OTLP over HTTP) when
+`LANGFUSE_HOST`, `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are set. The
+review output's `trace_id` is the id to look up.
+
+```bash
+python -m reviewer.review $(python scripts/sha.py sqli)
+python scripts/cost_report.py --since today              # fill config/pricing.json first
+```
+
+Model-call spans use the GenAI semantic-convention names
+(`gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`,
+`gen_ai.response.finish_reasons`). The root span carries the commit, seed,
+status, max severity, reviewer version (`git describe`), model and a hash
+of the system prompts. `TRACE_CONTENT=off` (default) never records prompts,
+code or model output; `on` records them unredacted and warns (Chapter 7
+adds redaction).
+
+With Temporal, the starter opens the root span and puts its W3C
+`traceparent` into the workflow input; the workflow copies it, as plain
+data, into each activity's input; each activity attempt opens a child span
+with `temporal.attempt`. Workflow code creates no spans, so it stays
+deterministic.
+
+| File | Topics | What it shows |
+|------|--------|---------------|
+| [reviewer/telemetry.py](reviewer/telemetry.py) | 55-56 | provider, JSON-lines and Langfuse exporters, `span()`, GenAI attributes, content switch, trace-context inject/extract |
+| [reviewer/llm.py](reviewer/llm.py) `call_model` | 55 | one span per model call |
+| [reviewer/harness.py](reviewer/harness.py) `Registry.run` | 55 | one span per tool call: args summary, output size, error flag |
+| [reviewer/temporal/](reviewer/temporal/) | 56 | trace context carried as data through the workflow; activity spans with attempt numbers |
+| [scripts/cost_report.py](scripts/cost_report.py), [config/pricing.json](config/pricing.json) | 57 | cost, time, steps and stop reasons per review; retries apart; shares per specialist |
+| [demos/ch6/d01_feedback.py](demos/ch6/d01_feedback.py), [scripts/langfuse_api.py](scripts/langfuse_api.py) | 58 | a `false_positive` score on a review's trace |
+| [reviewer/faults.py](reviewer/faults.py) | 59 | `BREAK=mystery`: one of five hidden faults, found from the traces |
+| [deploy/langfuse/](deploy/langfuse/README.md) | | self-hosted Langfuse (Docker Compose) |
+
+`config/pricing.json` ships with every price `null`: the course never
+hard-codes prices. Tests trace into memory only and never contact Langfuse.
+

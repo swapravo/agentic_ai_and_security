@@ -1,4 +1,4 @@
-"""Chapter 2, Topic 15: the planner routes the review. ONE forced tool call, not an agent.
+"""Chapter 2, Topic 15 (Chapter 6: the plan span): the planner routes the review. ONE forced tool call.
 
 The model reads the commit message and the start of the diff and picks
 specialists with a short brief for each. The code then distrusts that answer:
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from reviewer import llm
+from reviewer import llm, telemetry
 from reviewer.prompts import PLANNER_SYSTEM
 from reviewer.specialists import SPECIALISTS
 from reviewer.tools import make_tools
@@ -56,6 +56,15 @@ def routing_rules(diff: str) -> list[str]:
 
 
 def plan_review(commit: str, repo: Path | None = None) -> dict:
+    with telemetry.span("plan") as span:  # Chapter 6
+        plan = _plan(commit, repo)
+        telemetry.set_attrs(span, **{"plan.specialists": plan["specialists"],
+                                     "plan.added_by_rules": plan["added_by_rules"],
+                                     "plan.dropped": plan["dropped"]})
+        return plan
+
+
+def _plan(commit: str, repo: Path | None = None) -> dict:
     diff = next(t for t in make_tools(commit, repo, caps=False) if t.name == "get_diff").fn()
     subject = diff.splitlines()[1] if diff.count("\n") else ""
     prompt = (f"Commit message: {subject}\n\nFirst {DIFF_CHARS:,} characters of the diff "

@@ -32,6 +32,8 @@ conventions.
 | `tests/`      | Offline tests (`tests/fakes.py` holds the fake model client) |
 | `policies/`   | Review and compliance policies                               |
 | `semgrep_rules/` | Local Semgrep rules (never fetched from the network)     |
+| `config/`     | Settings files users fill in (e.g. `pricing.json`)           |
+| `deploy/`     | Local infrastructure (e.g. self-hosted Langfuse)             |
 | `work/`       | Generated output, git-ignored                                |
 
 ## Running code
@@ -75,6 +77,13 @@ conventions.
 - The agent gets MCP tools only through `reviewer/mcp_bridge.py` and an
   explicit allow-list. Permissions never come from server annotations such as
   `readOnlyHint`. Write tools are listed in the server's `ServerSpec.writes`.
+
+## Tracing (Chapter 6 on)
+
+- Spans come only from `reviewer/telemetry.py` helpers. Never put prompts,
+  code or model output in a span unless `TRACE_CONTENT=on`.
+- Never hard-code model prices; they live in `config/pricing.json`.
+- Temporal workflow code never creates spans; trace context travels as data.
 
 ## Tests and demos
 

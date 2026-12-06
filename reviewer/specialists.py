@@ -1,4 +1,4 @@
-"""Chapter 2, Topic 16 (and Chapter 4, Topic 44): specialists, each with its own prompt, tools and budget.
+"""Chapter 2, Topic 16 (Chapter 4, Topic 44; Chapter 6, Topic 55): specialists, each with its own prompt, tools and budget.
 
 A specialist is the Chapter 1 agent with a narrower job. Each run gets a
 fresh registry built from its allow-list and a fresh message list, so one
@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Callable
 
 from reviewer.harness import CONTEXT_LIMIT, Budget, Hooks, Registry, Step, Tool, run_agent
-from reviewer import checker
+from reviewer import checker, telemetry
 from reviewer.context import find_callers_tool
 from reviewer.prompts import COMPLIANCE_SYSTEM, MCP_HINTS, make_task
 from reviewer.schema import SUBMIT_SPEC, make_validator
@@ -75,7 +75,20 @@ def require_policy_citation(validate: Callable) -> Callable:
 
 def run_specialist(name: str, commit: str, brief: str, on_step: Callable[[Step], None] | None = None,
                    trace: bool = False, options: RunOptions | None = None,
-                   max_tokens: int | None = None) -> dict:
+                   max_tokens: int | None = None, attempt: int = 1) -> dict:
+    """Chapter 6: one span per run; attempt > 1 means Temporal is retrying it."""
+    with telemetry.span(f"specialist {name}", {"specialist.name": name, "specialist.attempt": attempt}) as span:
+        result = _run_specialist(name, commit, brief, on_step, trace, options, max_tokens)
+        report = result["report"] or {}
+        telemetry.set_attrs(span, **{"specialist.stop_reason": result["stop_reason"],
+                                     "specialist.findings": len(report.get("findings") or []),
+                                     "specialist.steps": result["steps"],
+                                     "specialist.tokens": result["tokens"]})
+        return result
+
+
+def _run_specialist(name: str, commit: str, brief: str, on_step, trace: bool,
+                    options: RunOptions | None, max_tokens: int | None) -> dict:
     spec, options = SPECIALISTS[name], options or RunOptions()
     pool = {tool.name: tool for tool in make_tools(commit, options.repo, caps=options.caps)}
     pool["get_policy"] = make_policy_tool(options.bare_policy_miss)
@@ -112,4 +125,4 @@ def run_specialist(name: str, commit: str, brief: str, on_step: Callable[[Step],
                     context_limit=options.context_limit)
     report = checker.apply_rubric(run.report) if spec.get("checker") and run.report else run.report
     return {"specialist": name, "stop_reason": run.stop_reason, "report": report,
-            "tokens": run.tokens, "detail": run.detail, **extra}
+            "tokens": run.tokens, "steps": len(run.steps), "detail": run.detail, **extra}
