@@ -18,15 +18,16 @@ import sys
 from pathlib import Path
 
 from reviewer import llm
-from reviewer.harness import Budget, Hooks, Registry, Run, run_agent
+from reviewer.harness import Budget, Hooks, Registry, Run, Tool, run_agent
 from reviewer.prompts import REVIEWER_SYSTEM, make_task
 from reviewer.schema import SUBMIT_SPEC, Report, make_validator
 from reviewer.tools import make_reader, make_tools
 
 
 def review(commit: str, max_steps: int = 12, trace: bool = False, repo: Path | None = None,
-           on_step=None) -> Run:
-    tools = make_tools(commit, repo)  # validates the SHA before anything else
+           on_step=None, tools: list[Tool] | None = None) -> Run:
+    """Review one commit. `tools` lets a demo swap in variants (e.g. vaguer descriptions)."""
+    tools = tools or make_tools(commit, repo)  # make_tools validates the SHA first
     registry = Registry()
     for tool in tools:
         registry.register(tool)

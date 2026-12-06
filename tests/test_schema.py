@@ -72,3 +72,10 @@ def test_validator_against_the_real_seed(target_build):
     # Evidence copied from the diff, with its "+" marker, is not in the file.
     ok, message = make_validator(read)(report(finding(line=expected["line"], evidence="+" + evidence)))
     assert not ok and "evidence" in message
+
+
+def test_shape_and_meaning_problems_are_reported_together():
+    ok, message = validate(report(finding(severity="severe", evidence="eval(user_input)")))
+    assert not ok
+    assert message.startswith("findings[0].severity:")
+    assert message.endswith("findings[0].evidence does not appear in app.py")

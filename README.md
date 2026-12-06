@@ -26,6 +26,7 @@ state, the retries) is plain Python you can read. Conventions are in
 | 0       | Repository skeleton  | done    | `ch0` |
 | 0       | Vulnerable target app and answer key | done | `ch0-target` |
 | 1       | Minimal agent harness and security reviewer | done | `ch1` |
+| 1       | Chapter 1 demos ([demos/ch1](demos/ch1/README.md)) | done | `ch1-demos` |
 | 2       | TBD                  | planned |       |
 | 3       | TBD                  | planned |       |
 | 4       | TBD                  | planned |       |

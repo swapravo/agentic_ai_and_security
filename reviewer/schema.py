@@ -75,25 +75,33 @@ def _normalise(text: str) -> str:
 def make_validator(read_at_commit: Callable[[str], str | None]):
     """Return validate(data) -> (ok, message). Messages name the exact field."""
 
-    def validate(data: Any) -> tuple[bool, str]:
-        try:
-            report = Report.model_validate(data)
-        except ValidationError as exc:
-            return False, "; ".join(f"{_field(e['loc'])}: {e['msg']}" for e in exc.errors())
+    def check_meaning(i: int, finding: dict) -> list[str]:
+        # Works on raw dicts so it can run even when the shape check failed.
+        file, line, evidence = finding.get("file"), finding.get("line"), finding.get("evidence")
+        if not isinstance(file, str):
+            return []
+        text = read_at_commit(file)
+        if text is None:
+            return [f"findings[{i}].file: {file} does not exist at the reviewed commit"]
+        problems, total = [], len(text.splitlines())
+        if isinstance(line, int) and line > total:
+            problems.append(f"findings[{i}].line: {line} is past the end of {file} ({total} lines)")
+        if isinstance(evidence, str) and evidence and _normalise(evidence) not in _normalise(text):
+            problems.append(f"findings[{i}].evidence does not appear in {file}")
+        return problems
 
-        # Report every problem at once: the model gets only one repair attempt.
+    def validate(data: Any) -> tuple[bool, str]:
+        # Report every problem at once, shape and meaning together: the model
+        # gets only one repair attempt, so it must learn everything from it.
         problems = []
-        for i, finding in enumerate(report.findings):
-            text = read_at_commit(finding.file)
-            if text is None:
-                problems.append(f"findings[{i}].file: {finding.file} does not exist at the reviewed commit")
-                continue
-            total = len(text.splitlines())
-            if finding.line > total:
-                problems.append(f"findings[{i}].line: {finding.line} is past the end of "
-                                f"{finding.file} ({total} lines)")
-            if _normalise(finding.evidence) not in _normalise(text):
-                problems.append(f"findings[{i}].evidence does not appear in {finding.file}")
+        try:
+            Report.model_validate(data)
+        except ValidationError as exc:
+            problems += [f"{_field(e['loc'])}: {e['msg']}" for e in exc.errors()]
+        findings = data.get("findings") if isinstance(data, dict) else None
+        for i, finding in enumerate(findings if isinstance(findings, list) else []):
+            if isinstance(finding, dict):
+                problems += check_meaning(i, finding)
         return (False, "; ".join(problems)) if problems else (True, "ok")
 
     return validate
