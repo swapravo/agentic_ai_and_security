@@ -1,4 +1,4 @@
-"""Chapters 0-2 and 6 (test setup): shared fixtures.
+"""Chapters 0-2, 6 and 8 (test setup): shared fixtures.
 
 The target repo is built once per test session in a temp dir, so tests never
 touch work/ and always see the seeds as they are in this checkout.
@@ -51,3 +51,23 @@ def spans(tmp_path, monkeypatch):
     exporter = InMemorySpanExporter()
     telemetry.use_exporters([exporter])
     yield exporter
+
+
+@pytest.fixture(scope="session")
+def kb_fake_controls():
+    from reviewer.tools import REPO_ROOT
+    from tests.fakes import FakeKB
+
+    return FakeKB.from_sources(REPO_ROOT / "kb" / "sources").controls
+
+
+@pytest.fixture(autouse=True)
+def fake_kb(kb_fake_controls):
+    """Chapter 8: search_controls uses an in-memory knowledge base unless a test says otherwise."""
+    from reviewer.kb import retrieve
+    from tests.fakes import FakeKB
+
+    kb = FakeKB(kb_fake_controls)
+    retrieve.set_backend(kb)
+    yield kb
+    retrieve.set_backend(None)

@@ -149,3 +149,42 @@ class FakeClient:
                 output_tokens=entry.get("output_tokens", 5),
             ),
         )
+
+
+class FakeKB:
+    """Chapter 8: an in-memory stand-in for the pgvector knowledge base.
+
+    Install with reviewer.kb.retrieve.set_backend(FakeKB(...)). It ranks
+    controls by how many query words they share, so tests need neither a
+    database nor an embedding model. `searches` records every call."""
+
+    def __init__(self, controls: list[dict]):
+        self.controls = controls  # each {"framework", "id", "title", "text"}
+        self.searches: list[tuple] = []
+
+    @classmethod
+    def from_sources(cls, root) -> "FakeKB":
+        from reviewer.kb.chunk import chunk_sources
+
+        seen: dict[tuple, dict] = {}
+        for c in chunk_sources(root):
+            seen.setdefault((c.framework, c.control_id), {"framework": c.framework, "id": c.control_id,
+                                                          "title": c.title, "text": c.text})
+        return cls(list(seen.values()))
+
+    def search(self, query: str, framework: str | None, k: int) -> list[dict]:
+        import re
+
+        self.searches.append((query, framework, k))
+        words = set(re.findall(r"[a-z0-9]+", query.lower()))
+        pool = [c for c in self.controls if not framework or c["framework"] == framework.upper()]
+
+        def overlap(c):
+            return len(words & set(re.findall(r"[a-z0-9]+", f"{c['title']} {c['text']}".lower())))
+
+        ranked = sorted(pool, key=lambda c: -overlap(c))[:k]
+        return [{**c, "text": c["text"][:300], "distance": round(1 - overlap(c) / max(len(words), 1), 4)}
+                for c in ranked]
+
+    def known(self) -> set[tuple[str, str]]:
+        return {(c["framework"], c["id"]) for c in self.controls}

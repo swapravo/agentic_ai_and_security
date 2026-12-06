@@ -33,7 +33,7 @@ state, the retries) is plain Python you can read. Conventions are in
 | 5       | Static code checker: AST context, scanner signals, CWE rubric, SARIF ([demos](demos/ch5/README.md)) | done | `ch5` |
 | 6       | Observability: OpenTelemetry traces, Langfuse, cost report, mystery fault ([demos](demos/ch6/README.md), [Langfuse](deploy/langfuse/README.md)) | done | `ch6` |
 | 7       | Redaction, prompt-injection defences, safe Markdown ([demos](demos/ch7/README.md)) | done | `ch7` |
-| 8       | TBD                  | planned |       |
+| 8       | Compliance knowledge base (pgvector, local embeddings), cited controls, compliance templates, erasure ([demos](demos/ch8/README.md), [sources](kb/sources/README.md), [templates](docs/compliance/README.md)) | done | `ch8` |
 | 9       | TBD                  | planned |       |
 
 Check out a chapter's finished state with `git checkout chN`.
@@ -48,6 +48,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env        # then fill in your key and model names
 # requirements.txt includes spaCy's en_core_web_lg (~400 MB) for Chapter 7's redaction
+# and sentence-transformers (with PyTorch) for Chapter 8's local embeddings
 python scripts/make_target_repo.py   # builds work/target and work/seeds.json
 ```
 
@@ -331,4 +332,39 @@ the demo data, so the redactor has a patient-ID format to find.
 With Temporal, the starter generates the review's redaction key and passes it
 in the workflow input, so every activity uses the same placeholders. That key
 is in the workflow history: protect the history like the code under review.
+
+### Chapter 8: a compliance knowledge base the specialist must cite
+
+The compliance specialist no longer reads one policy file. It searches a
+knowledge base of controls (`search_controls`) and every compliance finding
+must list the controls it breaks, `controls: [{framework, id}]`. The
+validator rejects a control that is not in the knowledge base, or that no
+`search_controls` call returned in this run, and names it.
+
+```bash
+cd deploy/pgvector && docker compose up -d && cd -     # see deploy/pgvector/README.md first
+python -m reviewer.kb.ingest kb/sources
+python -m reviewer.kb.retrieve "patient diagnosis written to application logs"
+python -m reviewer.review $(python scripts/sha.py pii_log)          # compliance cites controls
+python -m reviewer.review $(python scripts/sha.py pii_log) --get-policy   # Chapter 2 behaviour
+```
+
+`kb/sources/` holds the internal policy, GDPR articles (Official Journal
+text), the HIPAA Security Rule technical safeguards (eCFR), selected OWASP
+ASVS 5.0.0 requirements and SOC 2 criterion IDs with our own summaries.
+Legal text is fetched by `python -m scripts.fetch_sources`, never typed;
+every file has a `.meta.json` with its source, date, version and licence.
+
+| File | Topics | What it shows |
+|------|--------|---------------|
+| [scripts/fetch_sources.py](scripts/fetch_sources.py), [kb/sources/](kb/sources/README.md) | 67 | official sources, licences and attribution |
+| [reviewer/kb/chunk.py](reviewer/kb/chunk.py) | 68-69 | one adapter per format; one control per chunk; IDs on every split piece |
+| [reviewer/kb/embed.py](reviewer/kb/embed.py), [ingest.py](reviewer/kb/ingest.py) | 69 | local embeddings; `kb_chunks` with an HNSW cosine index; idempotent upsert |
+| [reviewer/kb/retrieve.py](reviewer/kb/retrieve.py), [cite.py](reviewer/kb/cite.py) | 70 | `search_controls` as a read-only tool; the citation check |
+| [docs/compliance/](docs/compliance/README.md) | 71-80 | data map, subprocessors, DPIA screening, RoPA entry, retention (templates) |
+| [reviewer/subjects.py](reviewer/subjects.py), [scripts/erase_subject.py](scripts/erase_subject.py) | 75 | tag a review with `--subject`; erase spans, Langfuse traces, `finding_memory` rows and Temporal histories, then verify |
+
+Tests stay offline: an in-memory knowledge base (`tests/fakes.FakeKB`)
+replaces pgvector. Tests marked `pgvector` run only when the container is
+reachable.
 

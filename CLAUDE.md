@@ -33,6 +33,8 @@ conventions.
 | `policies/`   | Review and compliance policies                               |
 | `semgrep_rules/` | Local Semgrep rules (never fetched from the network)     |
 | `config/`     | Settings files users fill in (e.g. `pricing.json`)           |
+| `kb/sources/` | Compliance sources, each with a `.meta.json` (Chapter 8)     |
+| `docs/`       | Labs and compliance templates (`docs/compliance/`)           |
 | `deploy/`     | Local infrastructure (e.g. self-hosted Langfuse)             |
 | `work/`       | Generated output, git-ignored                                |
 
@@ -94,6 +96,21 @@ conventions.
 - Content from the repo or tools reaches a model only through
   `injection.wrap(...)`, and the system prompt gets `injection.rule()`.
 - Model-written text shown to humans as Markdown goes through `render.py`.
+
+## Knowledge base and citations (Chapter 8 on)
+
+- Legal and standards text is never typed from memory: it comes from
+  `scripts/fetch_sources.py`, with source URL, date, version and licence in
+  a `.meta.json` sidecar. SOC 2 text is AICPA copyright: IDs and our own
+  summaries only.
+- Embeddings are local (`reviewer/kb/embed.py`); no control text or query
+  leaves the machine.
+- A compliance finding cites only controls that are in `kb_chunks` and that
+  `search_controls` returned in the same run (`reviewer/kb/cite.py`).
+- Tests never need Postgres: `tests/fakes.FakeKB` via `retrieve.set_backend`.
+  Tests that do need it are marked `pgvector` and skip when it is absent.
+- Anything stored about a data subject must be erasable by
+  `scripts/erase_subject.py` (tag it with `reviewer/subjects.py`).
 
 ## Tests and demos
 

@@ -1,4 +1,4 @@
-"""Chapter 2, Topic 22 (Ch 4 Topic 44; Ch 5 Topics 51d-52; Ch 6 Topic 55; Ch 7 Topics 61-63): the review.
+"""Chapter 2, Topic 22 (Ch 4 Topic 44; Ch 5 Topics 51d-52; Ch 6 Topic 55; Ch 7 Topics 61-63; Ch 8 Topic 70): the review.
 
 Plan, specialists, verify, scanner cross-check, merge. Chapter 6: each review
 is one trace (reviewer/telemetry.py); its id is in the output as "trace_id".
@@ -8,8 +8,13 @@ Needs a real model and ANTHROPIC_API_KEY (REVIEW_, PLANNER_ and VERIFIER_MODEL).
 
     python -m reviewer.review <sha> [--trace] [--out f] [--sarif f] [--break loop|overflow]
                                     [--no-loop-guard] [--mcp] [--defences none|delimit|detect|all]
+                                    [--get-policy] [--subject TAG]
 
 --break loop      get_policy misses say only "not found" AND loop detection is off
+                  (implies --get-policy)
+--get-policy      Chapter 8: compliance reads policies/policy.md with get_policy
+                  instead of searching the knowledge base (also COMPLIANCE_GET_POLICY=1)
+--subject TAG     Chapter 8: tag the trace for scripts/erase_subject.py (reviewer/subjects.py)
 --break overflow  output caps and context trimming are off
 --no-loop-guard   loop detection off on its own
 --sarif PATH      Chapter 5: also write the findings as SARIF 2.1.0
@@ -33,7 +38,7 @@ import sys
 from contextlib import ExitStack
 from pathlib import Path
 
-from reviewer import faults, injection, llm, redact, telemetry
+from reviewer import faults, injection, llm, redact, subjects, telemetry
 from reviewer.mcp_pins import BridgeError
 from reviewer.mcp_review import open_review_tools
 from reviewer.merge import merge_pools
@@ -55,11 +60,14 @@ def log(trace: bool, message: str) -> None:
 
 
 def run_full_review(commit: str, trace: bool = False, options: RunOptions | None = None,
-                    ceiling: int = REVIEW_TOKEN_CEILING) -> dict:
+                    ceiling: int = REVIEW_TOKEN_CEILING, subject: str | None = None) -> dict:
     level = (options or RunOptions()).defences
     # Chapter 7: one Redactor and one delimiter boundary per review.
     with redact.review(), injection.review(level), \
-            telemetry.span("review", {**telemetry.review_attributes(commit), "review.defences": level}) as root:
+            telemetry.span("review", {**telemetry.review_attributes(commit), "review.defences": level,
+                                      **subjects.attributes(subject)}) as root:
+        if subject:  # Chapter 8: so scripts/erase_subject.py can find this trace later
+            subjects.record(subject, "trace", telemetry.current_trace_id())
         output = _review(commit, trace, options, ceiling)
         telemetry.record_review_result(root, output)
         return output
@@ -148,12 +156,13 @@ def finish_review(commit: str, plan: dict, results: list[dict], repo: Path | Non
 def options_from_args(args: argparse.Namespace) -> RunOptions:
     options = RunOptions()
     if args.break_mode == "loop":
-        options.bare_policy_miss, options.loop_guard = True, False
+        options.bare_policy_miss, options.loop_guard, options.get_policy = True, False, True
     if args.break_mode == "overflow":
         options.caps, options.trim = False, False
     if args.no_loop_guard:
         options.loop_guard = False
     options.defences = getattr(args, "defences", "all")
+    options.get_policy = options.get_policy or getattr(args, "get_policy", False)
     return options
 
 
@@ -169,6 +178,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mcp", action="store_true", help="add the Chapter 4 MCP tools")
     parser.add_argument("--defences", choices=injection.LEVELS, default="all",
                         help="Chapter 7 prompt-injection defences (default: all)")
+    parser.add_argument("--subject", type=subjects.check, metavar="TAG",
+                        help="Chapter 8: tag this review's stored data for later erasure")
+    parser.add_argument("--get-policy", action="store_true",
+                        help="Chapter 8: compliance uses get_policy instead of search_controls")
     args = parser.parse_args(argv)
 
     llm.require_api_key()
@@ -178,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             if args.mcp:
                 options.mcp_tools = open_review_tools(servers)
-            output = run_full_review(args.sha, args.trace, options)
+            output = run_full_review(args.sha, args.trace, options, subject=args.subject)
         except ValueError as exc:  # bad or unknown SHA
             output = {"status": "incomplete", "stop_reason": "error", "detail": str(exc)}
         except BridgeError as exc:  # a server failed to start, or a pinned tool changed

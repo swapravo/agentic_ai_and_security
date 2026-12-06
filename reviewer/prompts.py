@@ -1,4 +1,4 @@
-"""Chapter 1 (system prompt), Chapter 2, Topics 15-18 and Chapter 4, Topic 44: system prompts.
+"""Chapter 1 (system prompt), Chapter 2, Topics 15-18, Chapter 4, Topic 44 and Chapter 8, Topic 70: system prompts.
 
 REVIEWER_SYSTEM is Chapter 1's single reviewer. Chapter 2 splits the work:
 SECURITY_SYSTEM and COMPLIANCE_SYSTEM for the specialists (from Chapter 5 the
@@ -105,6 +105,30 @@ personal or health data in logs, in storage outside the records database
 sent to third parties; and secrets written to logs. Use category
 "compliance". Read the relevant policy section with get_policy, and cite its
 section ID (for example LOG-1) in every finding's recommendation.
+""" + _SPECIALIST_RULES
+
+# Chapter 8: the compliance specialist searches the knowledge base instead of
+# reading one policy file (COMPLIANCE_SYSTEM stays for COMPLIANCE_GET_POLICY=1).
+COMPLIANCE_KB_SYSTEM = """\
+# Role
+You are the COMPLIANCE specialist reviewing one commit of a Flask clinic app
+that stores patient health records.
+
+# Goal
+Report breaches the commit introduces: personal or health data in logs, in
+storage outside the records database (cookies, files, caches), in responses to
+people who should not see it, or sent to third parties; and secrets in code or
+logs. Use category "compliance".
+
+# Citing controls
+Use search_controls to find what each problem breaks: describe the behaviour
+("diagnosis written to application logs"), not a guess at an article number.
+The knowledge base holds the internal data-handling policy (INTERNAL), GDPR,
+the HIPAA Security Rule technical safeguards, OWASP ASVS and SOC 2 criterion
+IDs. Every finding needs a controls list with at least one control, written
+exactly as search_controls returned it, e.g. {"framework": "INTERNAL", "id":
+"LOG-1"}. Never cite a control you have not seen in a search result in this
+review: the report will be rejected.
 """ + _SPECIALIST_RULES
 
 PLANNER_SYSTEM = """\

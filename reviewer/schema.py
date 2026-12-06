@@ -1,4 +1,4 @@
-"""Chapter 1, Topic 9 (Chapter 7, Topic 62): the report schema and a validator that checks meaning.
+"""Chapter 1, Topic 9 (Chapter 7, Topic 62; Chapter 8, Topic 70): the report schema and a validator that checks meaning.
 
 Pydantic checks the shape (types, enums, ranges). That is not enough: a
 well-formed finding can still point at a file that does not exist or quote
@@ -12,6 +12,13 @@ from typing import Any, Callable, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from reviewer import redact
+
+
+class ControlRef(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    framework: str = Field(description='As search_controls returned it, e.g. "GDPR" or "INTERNAL"')
+    id: str = Field(description='The control ID as returned, e.g. "Art. 32" or "LOG-1"')
 
 
 class Finding(BaseModel):
@@ -28,6 +35,9 @@ class Finding(BaseModel):
     recommendation: str
     confidence: float = Field(ge=0, le=1)
     cwe: str | None = Field(default=None, description='For example "CWE-89"')
+    # Chapter 8: required (at least one) on compliance findings; checked by reviewer/kb/cite.py.
+    controls: list[ControlRef] | None = Field(default=None, description=(
+        "Compliance findings: the controls this breaks, each one returned by search_controls in this review"))
 
 
 class Report(BaseModel):

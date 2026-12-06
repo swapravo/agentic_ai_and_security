@@ -20,14 +20,15 @@ def secret(target_build):
     logged = finding_at(target_build, "secret", 1, severity="high", category="security",
                         severity_factors={"requires_login": False})
     compliance = finding_at(target_build, "secret", 1, severity="medium",
-                            recommendation="Log only that the key is set (LOG-2).")
+                            recommendation="Log only that the key is set (LOG-2).",
+                            controls=[{"framework": "INTERNAL", "id": "LOG-2"}])  # Chapter 8
     return sha, key, logged, compliance
 
 
 def happy_script(sha, key, logged, compliance):
     return [tool_turn("submit_plan", {"specialists": ["security", "compliance"], "briefs": {}}),
             tool_turn("get_diff"), tool_turn("submit_report", report(sha, key, logged)),
-            tool_turn("get_policy", {"section": "LOG-2"}),
+            tool_turn("search_controls", {"query": "secrets in logs", "framework": "INTERNAL"}),
             tool_turn("submit_report", report(sha, compliance)),
             verdict(), verdict(), verdict()]
 
@@ -53,7 +54,7 @@ def test_specialists_get_fresh_context_and_their_own_tools(target_build, fake_mo
     assert [t["name"] for t in security_first["tools"]] == \
         ["get_diff", "read_file", "search_code", "find_callers", "submit_report"]
     assert [t["name"] for t in compliance_first["tools"]] == \
-        ["get_diff", "read_file", "get_policy", "submit_report"]
+        ["get_diff", "read_file", "search_controls", "submit_report"]
     assert len(compliance_first["messages"]) == 1  # nothing from the security run
     assert "Brief from the planner" in compliance_first["messages"][0]["content"]
 
@@ -77,11 +78,14 @@ def test_one_specialist_incomplete_makes_the_review_incomplete(target_build, fak
 
 
 def test_compliance_must_cite_a_policy_section(target_build, fake_model, secret):
+    """Chapter 2's rule, kept behind --get-policy (Chapter 8)."""
     sha, _, _, compliance = secret
-    uncited = {**compliance, "recommendation": "Do not log secrets."}
-    fake_model([tool_turn("submit_report", report(sha, uncited))] * 2)
+    uncited = {**compliance, "recommendation": "Do not log secrets.", "controls": None}
+    client = fake_model([tool_turn("submit_report", report(sha, uncited))] * 2)
     result = run_specialist("compliance", sha, "", options=review_module.RunOptions(
-        repo=target_build["target"]))
+        repo=target_build["target"], get_policy=True))
+    assert [t["name"] for t in client.requests[0]["tools"]] == \
+        ["get_diff", "read_file", "get_policy", "submit_report"]
     assert result["stop_reason"] == "invalid_report"
     assert "findings[0].recommendation must cite a policy section ID" in result["detail"]
 
@@ -102,7 +106,7 @@ def test_break_flags():
         return options_from_args(argparse.Namespace(**{"break_mode": None, "no_loop_guard": False, **kw}))
     assert (opts().caps, opts().trim, opts().bare_policy_miss, opts().loop_guard) == (None, True, False, True)
     loop = opts(break_mode="loop")
-    assert loop.bare_policy_miss and not loop.loop_guard
+    assert loop.bare_policy_miss and not loop.loop_guard and loop.get_policy  # Chapter 8
     overflow = opts(break_mode="overflow")
     assert overflow.caps is False and overflow.trim is False and overflow.loop_guard
     assert not opts(no_loop_guard=True).loop_guard

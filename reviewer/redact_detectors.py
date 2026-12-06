@@ -1,4 +1,4 @@
-"""Chapter 7, Topic 61: the detectors behind reviewer/redact.py.
+"""Chapter 7, Topic 61 (Chapter 8 fix): the detectors behind reviewer/redact.py.
 
 Each returns spans (start, end, placeholder kind, score) over the text it is
 given. Engines load once per process, on first use: Presidio with spaCy
@@ -94,8 +94,15 @@ def presidio(text: str) -> list[tuple[int, int, str, float]]:
                                  score_threshold=THRESHOLD)
     # NER reads code as prose and calls end_turn or get_db a PERSON. A name here
     # must look like one: capitalised words, no digits, underscores or brackets.
+    # Chapter 8: the phone recogniser also takes section numbers such as
+    # "164.312" (HIPAA) for phones; a phone needs at least seven digits.
     return [(r.start, r.end, PRESIDIO_KINDS[r.entity_type], r.score) for r in results
-            if r.entity_type != "PERSON" or NAME_SHAPE.fullmatch(text[r.start:r.end])]
+            if (r.entity_type != "PERSON" or NAME_SHAPE.fullmatch(text[r.start:r.end]))
+            and (r.entity_type != "PHONE_NUMBER" or looks_like_phone(text[r.start:r.end]))]
+
+
+def looks_like_phone(value: str) -> bool:
+    return len(re.sub(r"\D", "", value)) >= 7 and not re.fullmatch(r"\d+\.\d+", value.strip())
 
 
 def record_names(text: str) -> list[tuple[int, int, str, float]]:

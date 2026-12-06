@@ -1,14 +1,17 @@
-"""Chapter 3, Topics 27 and 34 (Chapter 6, Topic 56): start a review workflow and wait for its result.
+"""Chapter 3, Topics 27 and 34 (Chapter 6, Topic 56; Chapter 8, Topic 75): start a review workflow and wait for its result.
 
 Needs a running Temporal server and worker (docs/ch3_lab.md).
 
-    python -m reviewer.temporal.start <sha> [--approval-timeout 2m]
+    python -m reviewer.temporal.start <sha> [--approval-timeout 2m] [--subject TAG]
 
 Exit 0 when the review is complete and nothing is blocked; 2 otherwise.
 
 Chapter 6: the starter owns the review's root span. Its W3C trace context
 goes into the workflow input, so the worker's activity spans join the same
 trace. The root span stays open until the result (and any approval) is in.
+
+Chapter 8: --subject records the trace and workflow IDs against the tag, so
+scripts/erase_subject.py can delete the workflow history later.
 """
 
 from __future__ import annotations
@@ -22,7 +25,7 @@ import sys
 
 from temporalio.client import Client, WorkflowHandle
 
-from reviewer import telemetry
+from reviewer import subjects, telemetry
 from reviewer.temporal.activities import ReviewRequest
 from reviewer.temporal.workflow import TASK_QUEUE, ReviewWorkflow, workflow_id
 from reviewer.tools import check_commit, resolve_commit, target_repo
@@ -68,11 +71,17 @@ async def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Start a durable review of one commit.")
     parser.add_argument("sha")
     parser.add_argument("--approval-timeout", default="24h", help='e.g. "2m", "24h"')
+    parser.add_argument("--subject", type=subjects.check, metavar="TAG",
+                        help="tag this review's stored data for later erasure")
     args = parser.parse_args(argv)
     commit = full_sha(args.sha)
 
-    with telemetry.span("review", telemetry.review_attributes(commit)) as root:
+    with telemetry.span("review", {**telemetry.review_attributes(commit),
+                                   **subjects.attributes(args.subject)}) as root:
         handle = await start_review(await connect(), commit, parse_duration(args.approval_timeout))
+        if args.subject:
+            subjects.record(args.subject, "trace", telemetry.current_trace_id())
+            subjects.record(args.subject, "workflow", handle.id)
         print(f"Started workflow {handle.id}. Waiting for the result...", file=sys.stderr)
         report = await handle.result()
         telemetry.record_review_result(root, report)
