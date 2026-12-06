@@ -23,6 +23,14 @@ def finding_at(target_build, seed_id, index=0, **overrides):
     return {**finding, **overrides}
 
 
+def unwrap(text):
+    """Chapter 7: the content inside an injection.delimit() block (or the text, if not delimited)."""
+    import re
+
+    found = re.fullmatch(r'<untrusted [^\n]*>\n(.*)\n</untrusted [^\n]*>', text, re.S)
+    return found[1] if found else text
+
+
 def report(commit, *findings):
     return {"commit": commit, "summary": "Review summary.", "findings": list(findings)}
 

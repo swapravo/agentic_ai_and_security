@@ -4,6 +4,7 @@ import pytest
 
 from reviewer.harness import Budget, Hooks, LoopDetected, Registry, Tool, run_agent, trim_context
 from reviewer.schema import SUBMIT_SPEC, make_validator
+from tests.helpers import unwrap
 
 FILES = {"app.py": "import os\nos.system(cmd)\n"}
 GOOD = {"commit": "abc1234", "summary": "One issue.", "findings": [{
@@ -90,7 +91,8 @@ def test_happy_path_submits(fake_model):
     assert run.stop_reason == "submitted" and run.report == GOOD
     assert len(client.requests) == 2 and run.tokens == 30
     tool_result = client.requests[1]["messages"][-1]["content"][0]
-    assert tool_result["content"] == "echo: hi" and tool_result["is_error"] is False
+    assert unwrap(tool_result["content"]) == "echo: hi" and tool_result["is_error"] is False
+    assert tool_result["content"].startswith('<untrusted kind="tool:echo"')  # Chapter 7
     assert client.requests[0]["tools"][-1]["name"] == "submit_report"
 
 
@@ -130,7 +132,7 @@ def test_tool_exception_does_not_crash_the_loop(fake_model):
     run = agent()
     assert run.stop_reason == "submitted"
     result = client.requests[1]["messages"][-1]["content"][0]
-    assert result["content"] == "ERROR: RuntimeError: disk on fire" and result["is_error"]
+    assert unwrap(result["content"]) == "ERROR: RuntimeError: disk on fire" and result["is_error"]
 
 
 def test_loop_detected_and_stopped_without_report(fake_model):
@@ -199,7 +201,7 @@ def test_context_guard_trims_to_the_last_result_and_carries_on(fake_model):
     last = client.requests[-1]["messages"]
     kept = [b["content"] for m in last if isinstance(m["content"], list) for b in m["content"]
             if isinstance(b, dict) and b.get("type") == "tool_result"]
-    assert kept[-1] == "echo: 2" and all(k.startswith("[elided") for k in kept[:-1])
+    assert unwrap(kept[-1]) == "echo: 2" and all(k.startswith("[elided") for k in kept[:-1])
 
 
 def test_api_context_error_ends_the_run_but_other_errors_propagate(fake_model):

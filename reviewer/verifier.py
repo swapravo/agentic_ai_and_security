@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from reviewer import llm
+from reviewer import injection, llm
 from reviewer.prompts import VERIFIER_SYSTEM
 from reviewer.tools import make_reader
 
@@ -49,8 +49,9 @@ def ask_verifier(claim: str, code: str | None, reasoning: str | None = None) -> 
     parts = [f"<claim>\n{claim}\n</claim>"]
     if reasoning:
         parts.append(f"<reviewer_reasoning>\n{reasoning}\n</reviewer_reasoning>")
-    parts.append(f"<code>\n{code or '(no code could be located for this claim)'}\n</code>")
-    answer, tokens = llm.forced_tool_call("verifier", VERIFIER_SYSTEM,
+    code = code or "(no code could be located for this claim)"
+    parts.append(injection.wrap(code, "code", f"<code>\n{code}\n</code>"))
+    answer, tokens = llm.forced_tool_call("verifier", VERIFIER_SYSTEM + injection.rule(),
                                           [{"role": "user", "content": "\n\n".join(parts)}],
                                           VERDICT_TOOL, max_tokens=4000)
     answer = answer if isinstance(answer, dict) else {}

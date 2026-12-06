@@ -1,4 +1,4 @@
-"""Chapter 1, Topic 9: the report schema and a validator that checks meaning.
+"""Chapter 1, Topic 9 (Chapter 7, Topic 62): the report schema and a validator that checks meaning.
 
 Pydantic checks the shape (types, enums, ranges). That is not enough: a
 well-formed finding can still point at a file that does not exist or quote
@@ -10,6 +10,8 @@ from __future__ import annotations
 from typing import Any, Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from reviewer import redact
 
 
 class Finding(BaseModel):
@@ -89,7 +91,10 @@ def make_validator(read_at_commit: Callable[[str], str | None], model: type[Base
         problems, total = [], len(text.splitlines())
         if isinstance(line, int) and line > total:
             problems.append(f"findings[{i}].line: {line} is past the end of {file} ({total} lines)")
-        if isinstance(evidence, str) and evidence and _normalise(evidence) not in _normalise(text):
+        # Chapter 7: the model saw redacted text, so its evidence may hold placeholders.
+        views = redact.views(file, text)
+        if isinstance(evidence, str) and evidence and not any(_normalise(evidence) in _normalise(v)
+                                                              for v in views):
             problems.append(f"findings[{i}].evidence does not appear in {file}")
         return problems
 

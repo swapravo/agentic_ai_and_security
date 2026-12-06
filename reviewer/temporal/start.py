@@ -17,6 +17,7 @@ import argparse
 import asyncio
 import json
 import os
+import secrets
 import sys
 
 from temporalio.client import Client, WorkflowHandle
@@ -51,7 +52,9 @@ async def connect() -> Client:
 
 
 async def start_review(client: Client, commit: str, approval_timeout: float) -> WorkflowHandle:
-    request = ReviewRequest(commit, approval_timeout, telemetry.inject())
+    # Chapter 7: one redaction key per review, shared by all its activities. It sits
+    # in the workflow history: protect that history like the code under review.
+    request = ReviewRequest(commit, approval_timeout, telemetry.inject(), secrets.token_hex(16))
     return await client.start_workflow(ReviewWorkflow.run, request,
                                        id=workflow_id(commit), task_queue=TASK_QUEUE)
 

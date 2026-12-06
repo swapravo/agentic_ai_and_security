@@ -21,6 +21,7 @@ from typing import Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from reviewer import injection
 from reviewer.context import build_pack
 from reviewer.cwe import CWES, INJECTION_CLASS, rubric
 from reviewer.schema import Finding, _inline_refs, make_validator
@@ -156,7 +157,7 @@ def prepare(commit: str, repo: Path | None = None, use_signals: bool = True) -> 
 def task(commit: str, prepared: dict, use_signals: bool = True) -> str:
     signals = format_signals(prepared["signals"]) if use_signals else "Scanner signals: not provided."
     return (f"Check commit {commit} of the clinic app repository and report with submit_report.\n\n"
-            f"{prepared['pack']}\n\n{signals}")
+            f"{injection.wrap(prepared['pack'], 'context-pack')}\n\n{signals}")
 
 
 def apply_rubric(report: dict) -> dict:

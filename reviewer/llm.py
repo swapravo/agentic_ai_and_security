@@ -6,7 +6,8 @@ creation and model selection in one place means:
 - tests can swap in a fake client (set_client) and run offline;
 - Chapter 3 can turn off SDK retries (max_retries=0) so Temporal owns them;
 - no model name is ever hard-coded; each role reads it from the environment;
-- Chapter 6: every model call gets a trace span (call_model) in one place.
+- Chapter 6: every model call gets a trace span (call_model) in one place;
+- Chapter 7: every request is redacted here, the last stop before the network.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from typing import Any
 
 from dotenv import load_dotenv
 
-from reviewer import telemetry
+from reviewer import redact, telemetry
 
 # Load .env once, at import. Real environment variables win over .env values,
 # so CI or a shell export can always override the file.
@@ -93,8 +94,38 @@ def model(role: str) -> str:
     return value
 
 
+def redact_request(request: dict) -> dict:
+    """A copy with the system prompt, every message and every tool result redacted
+    (Chapter 7). The caller's conversation keeps the real text; only this copy is sent."""
+    r = redact.current()
+    out = dict(request)
+    if isinstance(out.get("system"), str):
+        out["system"] = r.redact(out["system"], "text")
+    out["messages"] = [{**m, "content": _redact_content(r, m["content"])} if m.get("role") == "user" else m
+                       for m in request.get("messages", [])]
+    return out
+
+
+def _redact_content(r: "redact.Redactor", content: Any) -> Any:
+    if isinstance(content, str):
+        return r.redact(content, "text")
+    blocks = []
+    for block in content:
+        if isinstance(block, dict) and block.get("type") == "text":
+            block = {**block, "text": r.redact(block["text"], "text")}
+        elif isinstance(block, dict) and block.get("type") == "tool_result" and isinstance(block.get("content"), str):
+            block = {**block, "content": r.redact(block["content"], "auto")}  # code-aware for file listings
+        blocks.append(block)
+    return blocks
+
+
+def count_tokens(client: Any, **request: Any) -> Any:
+    return client.messages.count_tokens(**redact_request(request))
+
+
 def call_model(client: Any, **request: Any) -> Any:
-    """client.messages.create(**request) inside a span with model, tokens and stop reason."""
+    """client.messages.create(**request), redacted, inside a span with model, tokens and stop reason."""
+    request = redact_request(request)
     model_name = request.get("model", "")
     with telemetry.span(f"chat {model_name}", {"gen_ai.operation.name": "chat",
                                                 "gen_ai.provider.name": "anthropic"}) as span:

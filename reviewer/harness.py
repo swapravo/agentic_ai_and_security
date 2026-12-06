@@ -1,4 +1,4 @@
-"""Chapter 1, Topics 3-7 (Chapter 2, Topic 24 fixes; Chapter 6, Topic 55 tool spans): a minimal agent harness.
+"""Chapter 1, Topics 3-7 (Chapter 2 Topic 24 fixes; Chapter 6 tool spans; Chapter 7 delimiting): the harness.
 
 The whole agent is one loop: ask the model, run the tools it asks for, feed
 the results back, repeat. Everything else here exists to make that loop safe
@@ -13,7 +13,7 @@ import sys
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from reviewer import llm, telemetry
+from reviewer import injection, llm, telemetry
 
 MAX_OUTPUT_TOKENS = 16_000
 # Topic 24: measured input above this ends the run cleanly as "context_overflow".
@@ -177,7 +177,7 @@ def trim_context(messages: list[dict], labels: dict[str, str], keep: int = 4) ->
 
 def count_input_tokens(client: Any, request: dict) -> int:
     try:
-        return client.messages.count_tokens(**request).input_tokens
+        return llm.count_tokens(client, **request).input_tokens
     except Exception as exc:
         if llm.is_context_overflow(exc):
             return sys.maxsize
@@ -213,6 +213,7 @@ def run_agent(system: str, task: str, registry: Registry, submit_spec: dict,
               context_limit: int | None = CONTEXT_LIMIT) -> Run:
     """Run until a stop reason. trim_keep=None turns trimming off; context_limit=None the guard."""
     client, model = llm.get_client(), llm.model(role)
+    system += injection.rule()  # Chapter 7: blocks with this review's boundary are data
     tools = registry.specs() + [submit_spec]
     submit_name = submit_spec["name"]
     messages: list[dict] = [{"role": "user", "content": task}]
@@ -269,6 +270,7 @@ def run_agent(system: str, task: str, registry: Registry, submit_spec: dict,
                 repaired = True
                 output = (f"ERROR: report rejected: {message}. Fix these problems and call "
                           f"{submit_name} again. This is your only retry.")
+                sent = output
             else:
                 try:
                     blocked = hooks.before_tool(call.name, call.input)
@@ -276,9 +278,11 @@ def run_agent(system: str, task: str, registry: Registry, submit_spec: dict,
                     reason, run.detail = "loop_detected", str(exc)
                     break
                 output = blocked or hooks.after_tool(call.name, registry.run(call.name, call.input))
+                # Chapter 7: what a tool returns is repository content: data, never instructions.
+                sent = output if blocked else injection.wrap(output, f"tool:{call.name}")
             step.observations.append(output)
             results.append({"type": "tool_result", "tool_use_id": call.id,
-                            "content": output, "is_error": output.startswith("ERROR")})
+                            "content": sent, "is_error": output.startswith("ERROR")})
 
         if trace:
             print_step(step)

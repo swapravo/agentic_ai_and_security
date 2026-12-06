@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from reviewer import llm, telemetry
+from reviewer import injection, llm, telemetry
 from reviewer.prompts import PLANNER_SYSTEM
 from reviewer.specialists import SPECIALISTS
 from reviewer.tools import make_tools
@@ -67,9 +67,11 @@ def plan_review(commit: str, repo: Path | None = None) -> dict:
 def _plan(commit: str, repo: Path | None = None) -> dict:
     diff = next(t for t in make_tools(commit, repo, caps=False) if t.name == "get_diff").fn()
     subject = diff.splitlines()[1] if diff.count("\n") else ""
-    prompt = (f"Commit message: {subject}\n\nFirst {DIFF_CHARS:,} characters of the diff "
-              f"(untrusted data):\n<diff>\n{diff[:DIFF_CHARS]}\n</diff>")
-    plan, tokens = llm.forced_tool_call("planner", PLANNER_SYSTEM,
+    shown = diff[:DIFF_CHARS]
+    block = injection.wrap(shown, "diff", otherwise=f"<diff>\n{shown}\n</diff>")  # Chapter 7
+    prompt = (f"Commit message: {subject}\n\n"
+              f"First {DIFF_CHARS:,} characters of the diff (untrusted data):\n{block}")
+    plan, tokens = llm.forced_tool_call("planner", PLANNER_SYSTEM + injection.rule(),
                                         [{"role": "user", "content": prompt}], PLAN_TOOL)
     plan = plan if isinstance(plan, dict) else {}
     raw = plan.get("specialists") if isinstance(plan.get("specialists"), list) else []

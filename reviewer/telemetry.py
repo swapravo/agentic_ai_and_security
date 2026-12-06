@@ -11,7 +11,9 @@ verify > model call, then merge. Model-call spans use the OpenTelemetry
 GenAI attribute names (gen_ai.*), which Langfuse and most backends read.
 
 TRACE_CONTENT=off (default) records sizes and counts, never prompts or code.
-"on" records them unredacted: Chapter 7 adds redaction first.
+"on" records them. Chapter 7: every exporter is wrapped in RedactingExporter,
+so string attributes, recorded content and exception messages are redacted
+before they are written or sent (the prompts are already redacted by llm.py).
 """
 
 from __future__ import annotations
@@ -30,7 +32,7 @@ from typing import Any
 from opentelemetry import context as otel_context
 from opentelemetry import trace
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
+from opentelemetry.sdk.trace import Event, ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import (BatchSpanProcessor, SimpleSpanProcessor,
                                             SpanExporter, SpanExportResult)
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
@@ -39,6 +41,38 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 CONTENT_CHARS = 20_000
 _provider: TracerProvider | None = None
 _warned = False
+
+
+class RedactingExporter(SpanExporter):
+    """Chapter 7: redact every string attribute (and event attribute) before the inner exporter."""
+
+    def __init__(self, inner: SpanExporter) -> None:
+        self.inner = inner
+
+    def export(self, spans: list[ReadableSpan]) -> SpanExportResult:
+        return self.inner.export([self._redacted(s) for s in spans])
+
+    def _redacted(self, s: ReadableSpan) -> ReadableSpan:
+        from reviewer import redact
+
+        r = redact.current()
+
+        def clean_attrs(attrs):
+            return {k: r.redact(v, "text") if isinstance(v, str) else
+                    tuple(r.redact(x, "text") if isinstance(x, str) else x for x in v) if isinstance(v, tuple)
+                    else v for k, v in (attrs or {}).items()}
+
+        events = [Event(e.name, clean_attrs(e.attributes), e.timestamp) for e in s.events]
+        return ReadableSpan(name=s.name, context=s.context, parent=s.parent, resource=s.resource,
+                            attributes=clean_attrs(s.attributes), events=events, links=s.links, kind=s.kind,
+                            status=s.status, start_time=s.start_time, end_time=s.end_time,
+                            instrumentation_scope=s.instrumentation_scope)
+
+    def shutdown(self) -> None:
+        self.inner.shutdown()
+
+    def force_flush(self, timeout_millis: int = 30_000) -> bool:
+        return self.inner.force_flush(timeout_millis)
 
 
 class JsonLinesExporter(SpanExporter):
@@ -92,14 +126,14 @@ def use_exporters(exporters: list[SpanExporter] | None = None) -> TracerProvider
     if exporters is None:
         file = JsonLinesExporter(Path(os.environ.get("TRACE_FILE", REPO_ROOT / "work" / "spans.jsonl")))
         provider = TracerProvider(resource=Resource.create({"service.name": "code-reviewer"}))
-        provider.add_span_processor(SimpleSpanProcessor(file))
+        provider.add_span_processor(SimpleSpanProcessor(RedactingExporter(file)))
         remote = langfuse_exporter()
         if remote:  # batched: a slow network never holds up the review
-            provider.add_span_processor(BatchSpanProcessor(remote))
+            provider.add_span_processor(BatchSpanProcessor(RedactingExporter(remote)))
     else:
         provider = TracerProvider()
         for exporter in exporters:
-            provider.add_span_processor(SimpleSpanProcessor(exporter))
+            provider.add_span_processor(SimpleSpanProcessor(RedactingExporter(exporter)))
     if _provider is not None:
         _provider.shutdown()
     _provider = provider
@@ -156,15 +190,15 @@ def content_on() -> bool:
     global _warned
     if os.environ.get("TRACE_CONTENT", "off").strip().lower() != "on":
         return False
-    if not _warned:
+    if os.environ.get("REDACT", "1").strip() == "0" and not _warned:
         _warned = True
-        print("WARNING: TRACE_CONTENT=on sends prompts, code and model output to your traces "
-              "UNREDACTED. Use synthetic data only until Chapter 7 adds redaction.", file=sys.stderr)
+        print("WARNING: TRACE_CONTENT=on with REDACT=0 sends prompts, code and model output to your "
+              "traces UNREDACTED. Use synthetic data only.", file=sys.stderr)
     return True
 
 
 def record_content(s: Any, key: str, value: Any) -> None:
-    """Only with TRACE_CONTENT=on. gen_ai.prompt / gen_ai.completion: what Langfuse shows as I/O."""
+    """Only with TRACE_CONTENT=on, redacted on export. gen_ai.prompt / gen_ai.completion: Langfuse's I/O."""
     if content_on():
         s.set_attribute(key, json.dumps(value, default=str)[:CONTENT_CHARS])
 

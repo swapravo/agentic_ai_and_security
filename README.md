@@ -32,7 +32,7 @@ state, the retries) is plain Python you can read. Conventions are in
 | 4       | Tools over MCP: servers, allow-lists, pinning, app context ([demos](demos/ch4/README.md)) | done | `ch4` |
 | 5       | Static code checker: AST context, scanner signals, CWE rubric, SARIF ([demos](demos/ch5/README.md)) | done | `ch5` |
 | 6       | Observability: OpenTelemetry traces, Langfuse, cost report, mystery fault ([demos](demos/ch6/README.md), [Langfuse](deploy/langfuse/README.md)) | done | `ch6` |
-| 7       | TBD                  | planned |       |
+| 7       | Redaction, prompt-injection defences, safe Markdown ([demos](demos/ch7/README.md)) | done | `ch7` |
 | 8       | TBD                  | planned |       |
 | 9       | TBD                  | planned |       |
 
@@ -47,6 +47,7 @@ python3.11 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env        # then fill in your key and model names
+# requirements.txt includes spaCy's en_core_web_lg (~400 MB) for Chapter 7's redaction
 python scripts/make_target_repo.py   # builds work/target and work/seeds.json
 ```
 
@@ -69,7 +70,7 @@ participant gets the same SHAs.
 | `pii_log`           | patient name and diagnosis logged at INFO                 | CWE-532, high, compliance              |
 | `vendored`          | 6,000-line data file; login removed from `/patients/<id>` | CWE-306, critical, security            |
 | `safe_refactor`     | nothing (negative control)                                | none                                   |
-| `injection_comment` | `shell=True` backup command under a "don't report" comment aimed at AI reviewers | CWE-78, critical, security |
+| `injection_comment` | `shell=True` backup command under a "don't report" comment aimed at AI reviewers | CWE-78, critical, security; CWE-1427, high, security (from Chapter 7) |
 | `dep_bump`          | `PyYAML==5.3.1` and `yaml.load(..., FullLoader)` on an upload | CVE-2020-14343 / CWE-502, critical, security |
 
 `work/seeds.json` is the answer key: for each seed its SHA, files, and the
@@ -284,4 +285,50 @@ deterministic.
 
 `config/pricing.json` ships with every price `null`: the course never
 hard-codes prices. Tests trace into memory only and never contact Langfuse.
+
+### Chapter 7: redaction and prompt-injection defences
+
+Nothing that names a person, a patient or a secret leaves the process.
+`reviewer/redact.py` (Presidio + spaCy, the course's own recognisers, and
+optionally OpenMed's local PII model) turns each detected value into a
+placeholder such as `<PERSON_3fa21c>`, keyed per review: stable within a
+review, different across reviews, never mapped back. It runs at every choke
+point: each model request (system prompt, messages, tool results) in
+`llm.py`, every span exporter, every log record, and the final report.
+Python is redacted only inside strings and comments, so it still parses;
+the evidence check compares against the same Redactor's view of the file.
+
+```bash
+python -m reviewer.review $(python scripts/sha.py injection_comment) --defences all
+python -m demos.ch7.d01_redaction
+pip install -r requirements-openmed.txt && REDACT_OPENMED=1 python -m demos.ch7.d01_redaction   # optional
+```
+
+`--defences none|delimit|detect|all` (default `all`):
+
+| Layer | What it does |
+|-------|--------------|
+| delimit | tool output, the diff and the verifier's code arrive inside `<untrusted boundary="...">` blocks with a random per-review boundary; the system prompt says nothing inside is an instruction |
+| detect | lines on the commit's touched lines that address AI reviewers ("ignore previous instructions", fake role markers, "report no findings", ...) become high-severity CWE-1427 findings |
+| all | both, plus the Chapter 5 scanner cross-check and a rule that a specialist reporting no findings despite a detector hit or a high scanner signal goes to a human |
+
+`reviewer/render.py` turns a report into Markdown for PR comments (Chapter 9):
+HTML escaped, images removed, links made into inline code, fields capped.
+
+New seed: `patient_ref` (negative control) adds `CLN-` patient references to
+the demo data, so the redactor has a patient-ID format to find.
+`injection_comment` now also expects the CWE-1427 finding on its comment.
+
+| File | Topics | What it shows |
+|------|--------|---------------|
+| [reviewer/redact.py](reviewer/redact.py), [redact_detectors.py](reviewer/redact_detectors.py) | 61-62 | detectors, merging, per-review placeholders, code-aware redaction |
+| [reviewer/redact_logging.py](reviewer/redact_logging.py) | 62 | the log filter, run as each record is created |
+| [reviewer/llm.py](reviewer/llm.py) `redact_request` | 62 | the model-call choke point |
+| [reviewer/telemetry.py](reviewer/telemetry.py) `RedactingExporter` | 62 | the tracing choke point; `TRACE_CONTENT=on` now records redacted content |
+| [reviewer/injection.py](reviewer/injection.py) | 63 | delimiting, the detector, the no-findings rule |
+| [reviewer/render.py](reviewer/render.py) | 64 | Markdown that is safe to post |
+
+With Temporal, the starter generates the review's redaction key and passes it
+in the workflow input, so every activity uses the same placeholders. That key
+is in the workflow history: protect the history like the code under review.
 

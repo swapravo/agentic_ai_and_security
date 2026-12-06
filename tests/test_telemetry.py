@@ -67,15 +67,19 @@ def test_tool_errors_are_flagged(spans):
     assert missing.attributes["tool.args"].endswith("chars)")  # long args are summarised
 
 
-def test_trace_content_on_records_and_warns(fake_model, spans, monkeypatch, capsys):
+def test_trace_content_on_records_redacted_content(fake_model, spans, monkeypatch, capsys):
     from reviewer import llm
 
     monkeypatch.setenv("TRACE_CONTENT", "on")
     monkeypatch.setattr(telemetry, "_warned", False)
     llm.call_model(fake_model(["hello"]), model="m", max_tokens=10,
-                   messages=[{"role": "user", "content": "the code"}])
+                   messages=[{"role": "user", "content": "the code; ask ada@example.test"}])
     (call,) = by_name(spans, "chat ")
     assert "the code" in call.attributes["gen_ai.prompt"] and "hello" in call.attributes["gen_ai.completion"]
+    assert "ada@example.test" not in call.attributes["gen_ai.prompt"]  # Chapter 7
+    assert capsys.readouterr().err == ""
+    monkeypatch.setenv("REDACT", "0")  # only unredacted content earns the warning
+    llm.call_model(fake_model(["hello"]), model="m", max_tokens=10, messages=[{"role": "user", "content": "x"}])
     assert "UNREDACTED" in capsys.readouterr().err
 
 

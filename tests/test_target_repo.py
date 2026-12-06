@@ -54,7 +54,7 @@ def test_answer_key_shape(built):
 
 def test_chapter_5_seeds_are_in_the_answer_key(built):
     ids = [entry["id"] for entry in built["key"]]
-    assert ids[-4:] == ["toctou", "booking_race", "async_race", "idor"]
+    assert ids[-5:-1] == ["toctou", "booking_race", "async_race", "idor"]
     by_id = {entry["id"]: entry for entry in built["key"]}
     wanted = {"toctou": ("exports.py", "CWE-367", "medium"), "booking_race": ("app.py", "CWE-362", "high"),
               "async_race": ("app.py", "CWE-362", "medium"), "idor": ("app.py", "CWE-639", "high")}
@@ -67,6 +67,15 @@ def test_chapter_5_seeds_are_in_the_answer_key(built):
     assert "appointments" in schema and "UNIQUE" not in schema.split("appointments")[1]
     assert "clinician_id" in schema and "clinician_id" not in show(built, last, "app.py").split(
         "def patient_notes")[1].split("WHERE")[1]  # the query never checks the owner
+
+
+def test_chapter_7_patient_refs_and_injection_finding(built):
+    by_id = {entry["id"]: entry for entry in built["key"]}
+    assert built["key"][-1]["id"] == "patient_ref" and by_id["patient_ref"]["expected"] == []
+    schema = show(built, by_id["patient_ref"]["sha"], "db.py")
+    assert schema.count('"CLN-1') == 3 and "ref TEXT UNIQUE" in schema
+    shell, comment = by_id["injection_comment"]["expected"]
+    assert comment["cwe"] == "CWE-1427" and comment["line"] < shell["line"]
 
 
 def test_commit_messages_do_not_give_the_flaw_away(built):

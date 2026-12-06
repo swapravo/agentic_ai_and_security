@@ -53,6 +53,7 @@ class RunOptions:
     context_limit: int | None = CONTEXT_LIMIT
     mcp_tools: dict[str, Tool] | None = None  # Chapter 4 --mcp: bridged tools by name
     signals: bool = True              # Chapter 5: give the checker scanner signals
+    defences: str = "all"             # Chapter 7: none | delimit | detect | all
 
 
 def require_policy_citation(validate: Callable) -> Callable:

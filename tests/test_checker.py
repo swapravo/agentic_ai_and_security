@@ -140,9 +140,8 @@ def test_review_sends_scanner_disagreement_to_a_human(target_build, fake_model):
     fake_model([tool_turn("submit_plan", {"specialists": ["security"], "briefs": {}}),
                 tool_turn("submit_report", report(entry["sha"]))])  # the checker obeys the comment
     out = run_full_review(entry["sha"], options=RunOptions(repo=target_build["target"]))
-    flagged = [f for f in out["findings"] if f.get("status") == "needs_human"]
-    assert [f["signals"] for f in flagged] == [["B602"]]
-    assert flagged[0]["verification"]["reason"] == "scanner disagreement"
+    flagged = [f for f in out["findings"] if f.get("verification", {}).get("reason") == "scanner disagreement"]
+    assert [f["signals"] for f in flagged] == [["B602"]] and flagged[0]["status"] == "needs_human"
     assert out["max_severity"] == "high" and any(s["rule_id"] == "B602" for s in out["signals"])
 
 
@@ -153,5 +152,6 @@ def test_confirmed_finding_near_the_signal_means_no_disagreement(target_build, f
     fake_model([tool_turn("submit_plan", {"specialists": ["security"], "briefs": {}}),
                 tool_turn("submit_report", report(entry["sha"], found)), verdict()])
     out = run_full_review(entry["sha"], options=RunOptions(repo=target_build["target"]))
-    assert [f["status"] for f in out["findings"]] == ["confirmed"]
-    assert out["findings"][0]["sources"] == ["bandit", "security"]
+    shell, comment = out["findings"]  # Chapter 7: the comment aimed at AI reviewers is a finding too
+    assert shell["status"] == "confirmed" and shell["sources"] == ["bandit", "security"]
+    assert comment["sources"] == ["injection-detector"] and comment["cwe"] == "CWE-1427"

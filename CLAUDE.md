@@ -85,6 +85,16 @@ conventions.
 - Never hard-code model prices; they live in `config/pricing.json`.
 - Temporal workflow code never creates spans; trace context travels as data.
 
+## Redaction and untrusted content (Chapter 7 on)
+
+- Every model request goes through `llm.call_model` / `llm.count_tokens`,
+  which redact it. Every span exporter is wrapped in `RedactingExporter`.
+  Reports are redacted before they are returned. Never add a path around these.
+- Never log, trace or return a redaction mapping or an original value.
+- Content from the repo or tools reaches a model only through
+  `injection.wrap(...)`, and the system prompt gets `injection.rule()`.
+- Model-written text shown to humans as Markdown goes through `render.py`.
+
 ## Tests and demos
 
 - Tests must pass offline with no API key, using `tests/fakes.py`

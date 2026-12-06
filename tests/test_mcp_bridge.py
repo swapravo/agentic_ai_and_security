@@ -14,7 +14,7 @@ from reviewer.mcp_bridge import MCPBridge, ServerSpec, result_text, server_env
 from reviewer.mcp_pins import BridgeError, PinMismatch, check_pins, load_pins
 from reviewer.mcp_review import SERVERS, allowed_by_server, open_review_tools
 from reviewer.specialists import MCP_TOOLS, RunOptions, run_specialist
-from tests.helpers import report, tool_turn
+from tests.helpers import report, tool_turn, unwrap
 
 WRITE_TOOLS = {"repo__comment_on_commit", "tickets__create_issue"}
 POISONED_V1 = ServerSpec("docs", "servers.untrusted.poisoned_server")
@@ -137,7 +137,7 @@ def test_mcp_extends_the_allow_list_and_prompt(name, target_build, fake_model):
     offered = {t["name"] for t in request["tools"]}
     assert set(MCP_TOOLS[name]) <= offered and not offered & WRITE_TOOLS
     assert "# Extra tools" in request["system"]
-    assert client.requests[1]["messages"][2]["content"][0]["content"] == "ok"
+    assert unwrap(client.requests[1]["messages"][2]["content"][0]["content"]) == "ok"
 
 
 def test_without_mcp_no_mcp_tools_or_hints(target_build, fake_model):

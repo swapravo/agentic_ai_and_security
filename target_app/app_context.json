@@ -215,7 +215,8 @@
       "email": "personal",
       "diagnosis": "special_category",
       "notes": "special_category",
-      "clinician_id": "internal"
+      "clinician_id": "internal",
+      "ref": "personal"
     },
     "appointments": {
       "id": "internal",

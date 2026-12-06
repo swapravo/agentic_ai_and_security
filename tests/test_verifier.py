@@ -22,7 +22,7 @@ def test_verifier_sees_only_the_claim_and_code(target_build, fake_model, sqli):
     assert "tools" in request and len(request["tools"]) == 1  # only the verdict tool
     assert "I am very sure" not in text and '"recommendation"' not in text
     line = finding["line"]
-    total = len(text.split("<code>")[1].splitlines())  # rough upper bound on lines shown
+    total = len(text.split('kind="code"')[1].splitlines())  # rough upper bound on lines shown
     assert f"app.py lines {line - 30}-" in text and total <= 61 + 3
     assert finding["evidence"] in text
     check(finding, sha, target_build["target"], include_reasoning=True)

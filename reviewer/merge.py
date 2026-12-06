@@ -61,3 +61,13 @@ def merge(findings: list[dict]) -> dict:
     merged = sorted((_combine(g) for g in groups), key=rank, reverse=True)
     top = max(merged, key=rank)["severity"] if merged else "none"
     return {"findings": merged, "max_severity": top}
+
+
+def merge_pools(*pools: list[dict]) -> dict:
+    """Chapter 7: merge each pool on its own, then list them together. Detector
+    findings and review-level notes are their own pools: merged into a nearby
+    finding they would hide it or vanish into it."""
+    parts = [merge(pool) for pool in pools]
+    return {"findings": [f for part in parts for f in part["findings"]],
+            "max_severity": max((part["max_severity"] for part in parts),
+                                key=lambda sev: SEVERITY_RANK.get(sev, -1))}
