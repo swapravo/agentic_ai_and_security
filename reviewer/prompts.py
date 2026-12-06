@@ -1,7 +1,8 @@
 """Chapter 1 (system prompt), Chapter 2, Topics 15-18 and Chapter 4, Topic 44: system prompts.
 
 REVIEWER_SYSTEM is Chapter 1's single reviewer. Chapter 2 splits the work:
-SECURITY_SYSTEM and COMPLIANCE_SYSTEM for the specialists, PLANNER_SYSTEM to
+SECURITY_SYSTEM and COMPLIANCE_SYSTEM for the specialists (from Chapter 5 the
+security specialist uses checker.CHECKER_SYSTEM instead), PLANNER_SYSTEM to
 route, VERIFIER_SYSTEM to check findings independently. Chapter 4 adds
 MCP_HINTS, one line per specialist, appended only when --mcp is on.
 
@@ -142,7 +143,7 @@ reason and a confidence between 0 and 1. Answer by calling submit_verdict.
 MCP_HINTS = {
     "security": """
 # Extra tools
-- Run scanner__scan_files on the changed .py files (scanner__get_rule explains a test_id; hits are leads to check, not verdicts), call cve__lookup_package for every added or changed dependency pin, call app__get_route_policy for every added or changed route to compare the login it requires with what the code enforces, and use tickets__search_issues to see whether a problem is already known (still report it).
+- Call app__get_route_policy for every added or changed route, to compare the login, role and ownership checks it requires with what the code enforces, and cve__lookup_package for every added or changed dependency pin.
 """,
     "compliance": """
 # Extra tools

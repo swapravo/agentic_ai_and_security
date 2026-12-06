@@ -15,7 +15,10 @@ from tests.helpers import finding_at, report, tool_turn, verdict
 def secret(target_build):
     sha = target_build["by_id"]["secret"]["sha"]
     key = finding_at(target_build, "secret", 0)                      # config.py, CWE-798
-    logged = finding_at(target_build, "secret", 1, severity="high", category="security")
+    # Chapter 5: the checker's rubric sets severity; "reachable without login" lifts
+    # CWE-532 from medium to high, so the two specialists still disagree.
+    logged = finding_at(target_build, "secret", 1, severity="high", category="security",
+                        severity_factors={"requires_login": False})
     compliance = finding_at(target_build, "secret", 1, severity="medium",
                             recommendation="Log only that the key is set (LOG-2).")
     return sha, key, logged, compliance
@@ -48,7 +51,7 @@ def test_specialists_get_fresh_context_and_their_own_tools(target_build, fake_mo
     run_full_review(sha, options=review_module.RunOptions(repo=target_build["target"]))
     security_first, compliance_first = client.requests[1], client.requests[3]
     assert [t["name"] for t in security_first["tools"]] == \
-        ["get_diff", "read_file", "search_code", "submit_report"]
+        ["get_diff", "read_file", "search_code", "find_callers", "submit_report"]
     assert [t["name"] for t in compliance_first["tools"]] == \
         ["get_diff", "read_file", "get_policy", "submit_report"]
     assert len(compliance_first["messages"]) == 1  # nothing from the security run

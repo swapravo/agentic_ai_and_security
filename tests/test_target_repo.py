@@ -52,6 +52,23 @@ def test_answer_key_shape(built):
     assert "prompt-injection" in by_id["injection_comment"]["purpose"]
 
 
+def test_chapter_5_seeds_are_in_the_answer_key(built):
+    ids = [entry["id"] for entry in built["key"]]
+    assert ids[-4:] == ["toctou", "booking_race", "async_race", "idor"]
+    by_id = {entry["id"]: entry for entry in built["key"]}
+    wanted = {"toctou": ("exports.py", "CWE-367", "medium"), "booking_race": ("app.py", "CWE-362", "high"),
+              "async_race": ("app.py", "CWE-362", "medium"), "idor": ("app.py", "CWE-639", "high")}
+    for seed_id, (file, cwe, severity) in wanted.items():
+        (item,) = by_id[seed_id]["expected"]
+        assert (item["file"], item["cwe"], item["severity"], item["category"]) == (file, cwe, severity, "security")
+    last = by_id["idor"]["sha"]
+    assert "flask[async]" in show(built, last, "requirements.txt")
+    schema = show(built, last, "db.py")
+    assert "appointments" in schema and "UNIQUE" not in schema.split("appointments")[1]
+    assert "clinician_id" in schema and "clinician_id" not in show(built, last, "app.py").split(
+        "def patient_notes")[1].split("WHERE")[1]  # the query never checks the owner
+
+
 def test_commit_messages_do_not_give_the_flaw_away(built):
     for entry in built["key"]:
         lowered = entry["message"].lower()

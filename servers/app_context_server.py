@@ -46,7 +46,9 @@ def get_route_policy(path: str) -> dict:
     Returns auth ("login_required" or "none"), roles, rate_limit, what the
     route returns and the data classes in it. If the code is missing a
     required login check, that is a finding (missing authentication,
-    CWE-306). Rate limits are enforced by the proxy, not the app code.
+    CWE-306). access "owner_only" means the code must also check that the
+    record belongs to the logged-in user (owner_rule says how); a route
+    that only checks login is then an authorization bypass (CWE-639). Rate limits are enforced by the proxy, not the app code.
     An unknown path returns {"error", "known_routes"}: pick from that list.
     """
     data = context()

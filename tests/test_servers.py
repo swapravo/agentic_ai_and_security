@@ -88,9 +88,10 @@ def test_lookup_package_ranges_and_misses():
 
 # --- repo -----------------------------------------------------------------
 def test_repo_read_tools(env):
-    newest = env["key"][-1]
+    newest, newest_entry = env["by_id"]["dep_bump"], env["key"][-1]
     commits = repo_server.list_commits(2)
-    assert commits[0] == {"sha": newest["sha"], "subject": newest["message"]} and len(commits) == 2
+    assert commits[0] == {"sha": newest_entry["sha"], "subject": newest_entry["message"]}
+    assert len(commits) == 2
     commit = repo_server.get_commit(newest["sha"][:7])
     assert commit["message"] == newest["message"]
     assert {f["path"] for f in commit["files"]} >= {"requirements.txt", "settings_loader.py"}
@@ -128,6 +129,11 @@ def test_route_policy_for_export_requires_login():
     assert policy["auth"] == "login_required" and policy["roles"] == ["admin"]
 
 
+def test_notes_route_is_owner_only():
+    policy = app_context_server.get_route_policy("/patients/<int:patient_id>/notes")
+    assert policy["access"] == "owner_only" and "clinician_id" in policy["owner_rule"]
+
+
 def test_unknown_route_returns_known_routes():
     miss = app_context_server.get_route_policy("/admin")
     assert "error" in miss and "/export" in miss["known_routes"]
@@ -137,7 +143,7 @@ def test_field_classification():
     columns = app_context_server.get_field_classification("Patients")["columns"]
     assert columns["diagnosis"] == "special_category" and columns["name"] == "personal"
     miss = app_context_server.get_field_classification("billing")
-    assert miss["known_tables"] == ["users", "patients"]
+    assert miss["known_tables"] == ["users", "patients", "appointments"]
 
 
 def test_app_context_describes_the_real_app(target_build):
@@ -149,9 +155,11 @@ def test_app_context_describes_the_real_app(target_build):
     routes = set(re.findall(r'@app\.route\("([^"]+)"', last))
     context = app_context_server.context()
     assert routes == set(context["routes"])
-    schema = git(repo, "show", f"{target_build['base']}:db.py").stdout
+    schema = git(repo, "show", f"{target_build['key'][-1]['sha']}:db.py").stdout
+    tables = re.findall(r"CREATE TABLE IF NOT EXISTS (\w+) \(", schema)
+    assert tables == list(context["tables"])
     for table, body in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+) \((.*?)\);", schema, re.S):
-        columns = [line.split()[0] for line in body.strip().splitlines()]
+        columns = [line.split()[0] for line in body.strip().splitlines()]  # last commit's schema
         assert list(context["tables"][table]) == columns
     # The traversal seed's /export has no login check; the policy requires one.
     traversal = git(repo, "show", f"{target_build['by_id']['traversal']['sha']}:app.py").stdout

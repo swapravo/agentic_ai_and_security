@@ -68,3 +68,19 @@ def use_offline_model() -> None:
 
 def has_repo(path: Path) -> bool:
     return (path / ".git").is_dir()
+
+
+def target_and_key() -> tuple[Path, list[dict]]:
+    """TARGET_REPO and its answer key, or a throwaway build if either is missing."""
+    import tempfile
+
+    from reviewer.tools import target_repo
+    from scripts import make_target_repo
+    from scripts.sha import KEY_PATH, load_key
+
+    repo = target_repo()
+    if has_repo(repo) and KEY_PATH.exists():
+        return repo, load_key()
+    tmp = Path(tempfile.mkdtemp())
+    print(f"(TARGET_REPO not built; building a throwaway copy in {tmp / 'target'})")
+    return tmp / "target", make_target_repo.build(tmp / "target", tmp / "seeds.json")["seeds"]

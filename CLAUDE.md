@@ -31,6 +31,7 @@ conventions.
 | `demos/chN/`  | Small runnable demos for chapter N                           |
 | `tests/`      | Offline tests (`tests/fakes.py` holds the fake model client) |
 | `policies/`   | Review and compliance policies                               |
+| `semgrep_rules/` | Local Semgrep rules (never fetched from the network)     |
 | `work/`       | Generated output, git-ignored                                |
 
 ## Running code

@@ -1,10 +1,14 @@
-"""Chapter 2, Topic 19: merge duplicate findings from different specialists.
+"""Chapter 2, Topic 19 (and Chapter 5): merge duplicate findings from different sources.
 
 Two specialists often see the same line (the payments key logged at startup
 is both a security and a compliance problem). Findings in the same file
 within LINE_WINDOW lines are one finding: keep the higher severity, union the
 categories and sources, and flag it when the specialists disagreed on
 severity, because that disagreement is itself worth a human's attention.
+
+Chapter 5: findings merge only if their CWEs agree (a finding with no CWE,
+like most compliance findings, merges with any), so an SQL injection and a
+race on the same line stay two findings. Sources include scanner tools.
 """
 
 from __future__ import annotations
@@ -24,11 +28,18 @@ def _values(finding: dict, single: str, plural: str) -> set[str]:
     return found
 
 
+def same_weakness(group: list[dict], finding: dict) -> bool:
+    cwes = {m["cwe"] for m in group if m.get("cwe")}
+    return not finding.get("cwe") or cwes <= {finding["cwe"]}
+
+
 def _combine(group: list[dict]) -> dict:
     base = max(group, key=rank)  # first of the highest severity
     merged = {k: v for k, v in base.items() if k != "source"}
     merged["categories"] = sorted(set().union(*(_values(f, "category", "categories") for f in group)))
     merged["sources"] = sorted(set().union(*(_values(f, "source", "sources") for f in group)))
+    cwes = {f["cwe"] for f in group if f.get("cwe")}
+    merged["cwe"] = cwes.pop() if cwes else None
     merged["severity_disagreement"] = len({f.get("severity") for f in group}) > 1
     merged["merged_from"] = len(group)
     if any(f.get("status") == "confirmed" for f in group):
@@ -41,8 +52,8 @@ def merge(findings: list[dict]) -> dict:
     groups: list[list[dict]] = []
     for finding in sorted(findings, key=lambda f: (f.get("file", ""), f.get("line", 0))):
         group = next((g for g in groups if g[0].get("file") == finding.get("file") and
-                      any(abs(m.get("line", 0) - finding.get("line", 0)) <= LINE_WINDOW for m in g)),
-                     None)
+                      any(abs(m.get("line", 0) - finding.get("line", 0)) <= LINE_WINDOW for m in g)
+                      and same_weakness(g, finding)), None)
         if group is None:
             groups.append([finding])
         else:

@@ -1,12 +1,16 @@
-"""Chapter 2, Topic 22 (and Chapter 4, Topic 44): the multi-agent review. Plan, specialists, verify, merge.
+"""Chapter 2, Topic 22 (Chapter 4, Topic 44; Chapter 5, Topics 51d-52): the multi-agent review.
+
+Plan, specialists, verify, scanner cross-check, merge.
 
 Needs a real model and ANTHROPIC_API_KEY (REVIEW_, PLANNER_ and VERIFIER_MODEL).
 
-    python -m reviewer.review <sha> [--trace] [--out f] [--break loop|overflow] [--no-loop-guard] [--mcp]
+    python -m reviewer.review <sha> [--trace] [--out f] [--sarif f] [--break loop|overflow]
+                                    [--no-loop-guard] [--mcp]
 
 --break loop      get_policy misses say only "not found" AND loop detection is off
 --break overflow  output caps and context trimming are off
 --no-loop-guard   loop detection off on its own
+--sarif PATH      Chapter 5: also write the findings as SARIF 2.1.0
 --mcp             Chapter 4: start the MCP servers and give each specialist its
                   extra tools (specialists.MCP_TOOLS). Refuses to start if an
                   approved tool definition changed (servers/pins.json).
@@ -29,6 +33,8 @@ from reviewer.mcp_pins import BridgeError
 from reviewer.mcp_review import open_review_tools
 from reviewer.merge import merge
 from reviewer.planner import plan_review
+from reviewer.sarif import write_sarif
+from reviewer.signals import collect_signals, cross_check
 from reviewer.specialists import RunOptions, run_specialist
 from reviewer.verifier import verify
 
@@ -68,14 +74,23 @@ def run_full_review(commit: str, trace: bool = False, options: RunOptions | None
 
 def finish_review(commit: str, plan: dict, results: list[dict], repo: Path | None = None,
                   ceiling: int = REVIEW_TOKEN_CEILING, trace: bool = False) -> dict:
-    """Verify, merge and report. Shared with the Temporal verify_and_merge activity."""
+    """Verify, cross-check, merge and report. Shared with the Temporal verify_and_merge activity."""
     used = plan["tokens"] + sum(r["tokens"] for r in results)
-    found = [{**f, "source": r["specialist"]} for r in results if r["report"]
-             for f in r["report"]["findings"]]
+    # The checker hands over the signals it saw; if it did not run, scan here.
+    carried = [r for r in results if "signals" in r]
+    signals = [s for r in carried for s in r["signals"]] if carried else collect_signals(commit, repo)
+    tools = {s["rule_id"]: s["tool"] for s in signals}
+    found = [{**f, "source": r["specialist"],
+              "sources": sorted({r["specialist"], *(tools.get(i, "scanner") for i in f.get("signals", []))})}
+             for r in results if r["report"] for f in r["report"]["findings"]]
     log(trace, f"== VERIFY: {len(found)} finding(s)")
     confirmed, needs_human, rejected = verify(found, commit, repo,
                                               max_tokens=max(ceiling - used, 0))
     used += sum(f["verification"]["tokens"] for f in confirmed + needs_human + rejected)
+    # Topic 51d: a strong scanner hit nobody explained is a question for a human.
+    disagreements = cross_check(signals, confirmed + needs_human)
+    log(trace, f"== CROSS-CHECK: {len(disagreements)} scanner disagreement(s)")
+    needs_human += disagreements
     merged = merge([{**f, "status": "confirmed"} for f in confirmed] +
                    [{**f, "status": "needs_human"} for f in needs_human])
 
@@ -90,6 +105,7 @@ def finish_review(commit: str, plan: dict, results: list[dict], repo: Path | Non
         output["findings"] = merged["findings"]
     output.update({
         "rejected": rejected,
+        "signals": signals,
         "plan": {k: plan[k] for k in ("specialists", "briefs", "added_by_rules", "dropped")},
         "specialists": [{"specialist": r["specialist"], "stop_reason": r["stop_reason"],
                          "tokens": r["tokens"]} for r in results],
@@ -114,6 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("sha")
     parser.add_argument("--trace", action="store_true", help="print each step to stderr")
     parser.add_argument("--out", type=Path, help="also write the JSON to this file")
+    parser.add_argument("--sarif", type=Path, help="also write the findings as SARIF 2.1.0")
     parser.add_argument("--break", dest="break_mode", choices=["loop", "overflow"],
                         help="switch off a protection to see what it protects against")
     parser.add_argument("--no-loop-guard", action="store_true")
@@ -136,6 +153,8 @@ def main(argv: list[str] | None = None) -> int:
     print(text)
     if args.out:
         args.out.write_text(text + "\n")
+    if args.sarif and "commit" in output:
+        write_sarif(args.sarif, output)
     return 0 if output["status"] == "complete" else 2
 
 

@@ -84,10 +84,9 @@ def test_open_review_tools_returns_exactly_the_allowed_read_tools(target_build, 
         tools = open_review_tools(stack, pins)
         assert set(tools) == {name for names in MCP_TOOLS.values() for name in names}
         assert all(tool.read_only for tool in tools.values())
-        sha = target_build["by_id"]["dep_bump"]["sha"]
         assert "CVE-2020-14343" in tools["cve__lookup_package"].fn(name="PyYAML", version="5.3.1")
-        assert '"B506"' in tools["scanner__scan_files"].fn(commit=sha, paths=["settings_loader.py"])
-    assert set(load_pins(pins)) == {"scanner", "cve", "app", "tickets"}
+        assert "owner_only" in tools["app__get_route_policy"].fn(path="/patients/<int:patient_id>/notes")
+    assert set(load_pins(pins)) == {"cve", "app", "tickets"}  # Chapter 5: scanner is a signal, not a tool
 
 
 def test_write_tools_are_refused_by_the_registry_even_when_allowed(target_build, pins, monkeypatch):
@@ -141,12 +140,13 @@ def test_mcp_extends_the_allow_list_and_prompt(name, target_build, fake_model):
     assert client.requests[1]["messages"][2]["content"][0]["content"] == "ok"
 
 
-def test_without_mcp_chapter_2_is_unchanged(target_build, fake_model):
+def test_without_mcp_no_mcp_tools_or_hints(target_build, fake_model):
     sha = target_build["base"]
     client = fake_model([tool_turn("submit_report", report(sha))])
     run_specialist("security", sha, "", options=RunOptions(repo=target_build["target"]))
     request = client.requests[0]
-    assert {t["name"] for t in request["tools"]} == {"get_diff", "read_file", "search_code", "submit_report"}
+    assert {t["name"] for t in request["tools"]} == {"get_diff", "read_file", "search_code",
+                                                         "find_callers", "submit_report"}
     assert "Extra tools" not in request["system"]
 
 

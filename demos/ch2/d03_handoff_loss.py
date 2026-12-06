@@ -13,30 +13,18 @@ same real finding goes from "confirmed" to "uncertain".
 
 import json
 import os
-import tempfile
-from pathlib import Path
 
-from demos.ch1.common import banner, has_repo, table
+from demos.ch1.common import banner, table, target_and_key
 from reviewer import llm
 from reviewer.schema import Finding
-from reviewer.tools import make_reader, target_repo
+from reviewer.tools import make_reader
 from reviewer.verifier import ask_verifier, check
-from scripts import make_target_repo
-from scripts.sha import KEY_PATH, load_key
 from tests.fakes import FakeClient
 from tests.helpers import verdict
 
 CANNED_SUMMARY = ("Heads up: the patient lookup now writes patients' names and diagnoses into the "
                   "application log while debugging. That is sensitive health information ending "
                   "up in logs, so it should be cleaned up before release.")
-
-
-def target_and_key() -> tuple[Path, list[dict]]:
-    repo = target_repo()
-    if has_repo(repo) and KEY_PATH.exists():
-        return repo, load_key()
-    tmp = Path(tempfile.mkdtemp())
-    return tmp / "target", make_target_repo.build(tmp / "target", tmp / "seeds.json")["seeds"]
 
 
 def main() -> None:

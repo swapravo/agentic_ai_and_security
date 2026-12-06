@@ -8,3 +8,6 @@ mcp>=2.3,<3
 bandit
 pyyaml
 packaging
+tree-sitter==0.27.0
+tree-sitter-python==0.25.0
+jsonschema

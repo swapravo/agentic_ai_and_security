@@ -72,8 +72,11 @@ def _normalise(text: str) -> str:
     return " ".join(text.split())
 
 
-def make_validator(read_at_commit: Callable[[str], str | None]):
-    """Return validate(data) -> (ok, message). Messages name the exact field."""
+def make_validator(read_at_commit: Callable[[str], str | None], model: type[BaseModel] = Report):
+    """Return validate(data) -> (ok, message). Messages name the exact field.
+
+    `model` is the report model to check the shape against (Chapter 5's
+    checker passes its extended report)."""
 
     def check_meaning(i: int, finding: dict) -> list[str]:
         # Works on raw dicts so it can run even when the shape check failed.
@@ -95,7 +98,7 @@ def make_validator(read_at_commit: Callable[[str], str | None]):
         # gets only one repair attempt, so it must learn everything from it.
         problems = []
         try:
-            Report.model_validate(data)
+            model.model_validate(data)
         except ValidationError as exc:
             problems += [f"{_field(e['loc'])}: {e['msg']}" for e in exc.errors()]
         findings = data.get("findings") if isinstance(data, dict) else None

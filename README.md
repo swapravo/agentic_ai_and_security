@@ -30,7 +30,7 @@ state, the retries) is plain Python you can read. Conventions are in
 | 2       | Multi-agent review: planner, specialists, verifier, merge ([demos](demos/ch2/README.md)) | done | `ch2` |
 | 3       | Durable review with Temporal ([lab](docs/ch3_lab.md), [demos](demos/ch3/README.md)) | done | `ch3` |
 | 4       | Tools over MCP: servers, allow-lists, pinning, app context ([demos](demos/ch4/README.md)) | done | `ch4` |
-| 5       | TBD                  | planned |       |
+| 5       | Static code checker: AST context, scanner signals, CWE rubric, SARIF ([demos](demos/ch5/README.md)) | done | `ch5` |
 | 6       | TBD                  | planned |       |
 | 7       | TBD                  | planned |       |
 | 8       | TBD                  | planned |       |
@@ -203,3 +203,43 @@ team would commit it, so a changed pin shows up in code review.
 `/export` requires login even though the traversal seed ships it without
 one, which is exactly what `get_route_policy` lets the security specialist
 notice. It is kept out of the generated target repo.
+
+### Chapter 5: the security specialist becomes a static code checker
+
+The planner, verifier, merge, Temporal workflow and MCP wiring are unchanged;
+`SPECIALISTS["security"]` is now the checker.
+
+```bash
+python -m reviewer.review $(python scripts/sha.py booking_race) --trace --sarif work/review.sarif
+python scripts/score_all.py --out work/baseline.csv      # every seed; needs a key and costs ~13 reviews
+```
+
+The checker's first message is a context pack (each changed function in
+full, with changed lines marked, callee signatures and up to 5 call sites,
+built with tree-sitter and capped at 12,000 characters) plus scanner
+signals (Bandit, and Semgrep with the local `semgrep_rules/` if installed),
+kept to the lines the commit touched. Findings need a CWE from
+`reviewer/cwe.py`. SQL, path, OS command, deserialisation and LLM-prompt
+CWEs also need a source, a sink and a `file:function` path. A finding that
+cites a scanner signal must give a path. The rubric, not the model, sets the
+final severity from the facts the model reports (login required?
+special-category data? how hard to exploit?) and records the factors it
+applied. After verification, any high or critical signal that no confirmed
+or needs-human finding covers (within 3 lines) goes to a human as a
+"scanner disagreement". Merging now also needs the CWEs to match.
+
+New seeds: `toctou` (CWE-367), `booking_race` (CWE-362), `async_race`
+(CWE-362) and `idor` (CWE-639; the route policy says owner-only).
+
+| File | Topics | What it shows |
+|------|--------|---------------|
+| [reviewer/context.py](reviewer/context.py) | 45 | enclosing function, callees, `find_callers` (git grep + tree-sitter), the context pack |
+| [reviewer/signals.py](reviewer/signals.py) | 51 | Bandit and local Semgrep on the changed files at the commit; the scanner cross-check |
+| [reviewer/cwe.py](reviewer/cwe.py) | | the course's CWEs and the severity rubric |
+| [reviewer/checker.py](reviewer/checker.py) | 46-53 | checker prompt, extended finding schema, signal and CWE validation |
+| [reviewer/sarif.py](reviewer/sarif.py) | 52 | SARIF 2.1.0 output (`--sarif PATH`) |
+| [scripts/score_all.py](scripts/score_all.py) | 53 | found / missed / false positives per seed and per CWE |
+
+`tests/data/sarif-2.1.0-subset.schema.json` is a schema written for this
+course that checks the structure the reviewer emits. It is not the official
+OASIS SARIF schema, which was not vendored.

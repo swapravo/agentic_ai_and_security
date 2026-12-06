@@ -6,6 +6,10 @@ specialist never sees another's context (or another's mistakes).
 
 Chapter 4: with --mcp, each allow-list grows by MCP_TOOLS. Without it,
 nothing here changes.
+
+Chapter 5: "security" is now the static code checker (reviewer/checker.py):
+its own prompt, report schema and validator, a context pack and scanner
+signals in its first message, and severities set by the rubric.
 """
 
 from __future__ import annotations
@@ -15,13 +19,16 @@ from pathlib import Path
 from typing import Callable
 
 from reviewer.harness import CONTEXT_LIMIT, Budget, Hooks, Registry, Step, Tool, run_agent
-from reviewer.prompts import COMPLIANCE_SYSTEM, MCP_HINTS, SECURITY_SYSTEM, make_task
+from reviewer import checker
+from reviewer.context import find_callers_tool
+from reviewer.prompts import COMPLIANCE_SYSTEM, MCP_HINTS, make_task
 from reviewer.schema import SUBMIT_SPEC, make_validator
 from reviewer.tools import make_policy_tool, make_reader, make_tools, policy_sections
 
 SPECIALISTS = {
-    "security": {"system": SECURITY_SYSTEM, "tools": ["get_diff", "read_file", "search_code"],
-                 "max_steps": 12, "max_tokens": 150_000},
+    "security": {"system": checker.CHECKER_SYSTEM, "checker": True,
+                 "tools": ["get_diff", "read_file", "search_code", "find_callers"],
+                 "max_steps": 14, "max_tokens": 180_000},
     "compliance": {"system": COMPLIANCE_SYSTEM, "tools": ["get_diff", "read_file", "get_policy"],
                    "max_steps": 10, "max_tokens": 120_000},
 }
@@ -29,8 +36,8 @@ SPECIALISTS = {
 # Chapter 4, Topic 44: extra tools from MCP servers. Read-only tools only:
 # no specialist ever gets repo__comment_on_commit or tickets__create_issue.
 MCP_TOOLS = {
-    "security": ["scanner__scan_files", "scanner__get_rule", "cve__lookup_package",
-                 "app__get_route_policy", "tickets__search_issues"],
+    # Chapter 5: the checker gets scanner results as signals, not as tools.
+    "security": ["app__get_route_policy", "cve__lookup_package"],
     "compliance": ["app__get_field_classification", "tickets__search_issues"],
 }
 
@@ -45,6 +52,7 @@ class RunOptions:
     loop_guard: bool = True           # repeat and cycle detection
     context_limit: int | None = CONTEXT_LIMIT
     mcp_tools: dict[str, Tool] | None = None  # Chapter 4 --mcp: bridged tools by name
+    signals: bool = True              # Chapter 5: give the checker scanner signals
 
 
 def require_policy_citation(validate: Callable) -> Callable:
@@ -71,6 +79,7 @@ def run_specialist(name: str, commit: str, brief: str, on_step: Callable[[Step],
     spec, options = SPECIALISTS[name], options or RunOptions()
     pool = {tool.name: tool for tool in make_tools(commit, options.repo, caps=options.caps)}
     pool["get_policy"] = make_policy_tool(options.bare_policy_miss)
+    pool["find_callers"] = find_callers_tool(commit, options.repo)
     names, system = list(spec["tools"]), spec["system"]
     if options.mcp_tools:
         pool.update(options.mcp_tools)
@@ -84,15 +93,23 @@ def run_specialist(name: str, commit: str, brief: str, on_step: Callable[[Step],
     hooks = Hooks(allowed) if options.loop_guard else \
         Hooks(allowed, max_repeats=10**9, detect_cycles=False)
 
-    validate = make_validator(make_reader(commit, options.repo))
+    read, submit, extra = make_reader(commit, options.repo), SUBMIT_SPEC, {}
+    if spec.get("checker"):
+        prepared = checker.prepare(commit, options.repo, options.signals)
+        validate = checker.make_checker_validator(read, prepared["signals"])
+        task, submit = checker.task(commit, prepared, options.signals), checker.SUBMIT_SPEC
+        extra = {"signals": prepared["signals"]}  # for the cross-check after verify
+    else:
+        validate, task = make_validator(read), make_task(commit)
     if name == "compliance":
         validate = require_policy_citation(validate)
     budget = Budget(max_steps=spec["max_steps"],
                     max_tokens=min(spec["max_tokens"], max_tokens or spec["max_tokens"]))
-    task = make_task(commit) + (f"\n\nBrief from the planner: {brief}" if brief else "")
+    task += f"\n\nBrief from the planner: {brief}" if brief else ""
 
-    run = run_agent(system, task, registry, SUBMIT_SPEC, validate, budget, hooks,
+    run = run_agent(system, task, registry, submit, validate, budget, hooks,
                     on_step=on_step, trace=trace, trim_keep=4 if options.trim else None,
                     context_limit=options.context_limit)
-    return {"specialist": name, "stop_reason": run.stop_reason, "report": run.report,
-            "tokens": run.tokens, "detail": run.detail}
+    report = checker.apply_rubric(run.report) if spec.get("checker") and run.report else run.report
+    return {"specialist": name, "stop_reason": run.stop_reason, "report": report,
+            "tokens": run.tokens, "detail": run.detail, **extra}

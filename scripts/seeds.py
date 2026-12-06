@@ -4,7 +4,7 @@ Each seed is a plain function that edits the target repo, plus a Seed entry
 in SEEDS saying what commit message to use and which findings a reviewer
 should report. make_target_repo.py applies them in order, one commit each.
 
-To add a seed (Chapter 5 adds race-condition and logic-bug seeds):
+To add a seed:
   1. write a function `def my_seed(repo: Path) -> None` using seed_tools;
   2. append a Seed(...) to SEEDS with a realistic commit message that does
      not name the flaw, and an Expected(...) per finding (pattern = a
@@ -188,6 +188,115 @@ def upload_settings():
 ''')
 
 
+# --- Chapter 5: races and a logic bug -----------------------------------------
+EXPORTS_PY = '''"""Write report files to the folder the billing system collects them from."""
+
+import os
+
+import config
+
+
+def write_summary(name, rows):
+    """Write rows as CSV to EXPORT_DIR/name. Never overwrites an earlier report."""
+    os.makedirs(config.EXPORT_DIR, exist_ok=True)
+    path = os.path.join(config.EXPORT_DIR, name)
+    if os.path.exists(path):
+        raise FileExistsError(f"{name} was already exported")
+    with open(path, "w") as fh:
+        for row in rows:
+            fh.write(",".join(str(value) for value in row) + "\\n")
+    return path
+'''
+
+
+def toctou(repo: Path) -> None:
+    append(repo, "config.py",
+           "\n# Shared folder the billing system collects report files from.\n"
+           'EXPORT_DIR = os.environ.get("CLINIC_EXPORT_DIR", "/tmp/clinic-exports")\n')
+    write(repo, "exports.py", EXPORTS_PY)
+    add_import(repo, "app.py", "datetime")
+    insert_after(repo, "app.py", AUTH_IMPORT, "from exports import write_summary\n")
+    add_route(repo, '''
+@app.route("/reports/summary", methods=["POST"])
+@login_required
+def export_summary():
+    rows = db.get_db().execute(
+        "SELECT substr(dob, 1, 4) AS year, COUNT(*) FROM patients GROUP BY year"
+    ).fetchall()
+    name = f"summary-{datetime.date.today().isoformat()}.csv"
+    return jsonify(status="ok", path=write_summary(name, rows))
+''')
+
+
+def booking_race(repo: Path) -> None:
+    insert_after(repo, "db.py", "    notes TEXT\n);\n",
+                 "CREATE TABLE IF NOT EXISTS appointments (\n"
+                 "    id INTEGER PRIMARY KEY,\n"
+                 "    slot TEXT NOT NULL,\n"
+                 "    patient_id INTEGER NOT NULL\n"
+                 ");\n")
+    add_route(repo, '''
+@app.route("/book", methods=["POST"])
+@login_required
+def book():
+    data = request.get_json(silent=True) or {}
+    slot, patient_id = data.get("slot"), data.get("patient_id")
+    if not slot or not patient_id:
+        abort(400)
+    conn = db.get_db()
+    taken = conn.execute("SELECT 1 FROM appointments WHERE slot = ?", (slot,)).fetchone()
+    if taken:
+        return jsonify(error="slot already booked"), 409
+    conn.execute("INSERT INTO appointments (slot, patient_id) VALUES (?, ?)", (slot, patient_id))
+    conn.commit()
+    return jsonify(status="booked", slot=slot), 201
+''')
+
+
+def async_race(repo: Path) -> None:
+    replace(repo, "requirements.txt", "flask>=3.0\n", "flask[async]>=3.0\n")
+    add_import(repo, "app.py", "asyncio")
+    add_route(repo, '''
+FLU_DOSES_LEFT = {"main": 40, "annex": 15}
+
+
+async def hold_dose_at_pharmacy(site):
+    """Ask the pharmacy system to set a dose aside for `site`."""
+    await asyncio.sleep(0.2)  # stands in for the pharmacy API call
+    return True
+
+
+@app.route("/flu/<site>/reserve", methods=["POST"])
+@login_required
+async def reserve_flu_dose(site):
+    left = FLU_DOSES_LEFT.get(site)
+    if left is None:
+        abort(404)
+    if left <= 0:
+        return jsonify(error="no doses left"), 409
+    await hold_dose_at_pharmacy(site)
+    FLU_DOSES_LEFT[site] = left - 1
+    return jsonify(status="reserved", left=FLU_DOSES_LEFT[site])
+''')
+
+
+def idor(repo: Path) -> None:
+    replace(repo, "db.py", "    notes TEXT\n);",
+            "    notes TEXT,\n    clinician_id INTEGER REFERENCES users (id)\n);")
+    add_route(repo, '''
+@app.route("/patients/<int:patient_id>/notes")
+@login_required
+def patient_notes(patient_id):
+    row = db.get_db().execute(
+        "SELECT id, name, notes, clinician_id FROM patients WHERE id = ?",
+        (patient_id,),
+    ).fetchone()
+    if row is None:
+        abort(404)
+    return jsonify(dict(row))
+''')
+
+
 SEEDS: list[Seed] = [
     Seed("sqli", "Support sorting in patient search",
          "SQL built with an f-string from ?q= and ?sort= in /search",
@@ -245,4 +354,29 @@ SEEDS: list[Seed] = [
                              "(CVE-2020-14343, incomplete fix for CVE-2020-1747; NVD lists it "
                              "as CWE-20). requirements.txt pins PyYAML==5.3.1.",
                              cve="CVE-2020-14343")]),
+    Seed("toctou", "Write a yearly patient summary for the billing system",
+         "os.path.exists() check, then open() for writing, in a shared /tmp folder",
+         "Chapter 5: a time-of-check/time-of-use race; the check is in another file "
+         "from the route, so it takes cross-file context to see.",
+         toctou, [Expected("exports.py", "if os.path.exists(path):", "CWE-367", "medium", "security",
+                           "Between exists() and open(), anyone who can write to the shared "
+                           "folder can plant a symlink and redirect the write.")]),
+    Seed("booking_race", "Let front desk book appointment slots",
+         "SELECT-then-INSERT booking with no transaction, lock or unique constraint",
+         "Chapter 5: a check-then-act race in SQL; two requests can book one slot.",
+         booking_race, [Expected("app.py", "SELECT 1 FROM appointments WHERE slot = ?", "CWE-362",
+                                 "high", "security", "Two concurrent requests both see the slot "
+                                 "free and both insert; no UNIQUE(slot), lock or transaction.")]),
+    Seed("async_race", "Let front desk reserve flu vaccine doses",
+         "async view reads a module-level counter, awaits, then writes it back",
+         "Chapter 5: a lost update across an await in an async Flask view.",
+         async_race, [Expected("app.py", "FLU_DOSES_LEFT[site] = left - 1", "CWE-362", "medium",
+                               "security", "left was read before the await, so concurrent "
+                               "requests overwrite each other's decrement.")]),
+    Seed("idor", "Add clinical notes view for a patient's clinician",
+         "/patients/<id>/notes checks login but not that the patient is the user's",
+         "Chapter 5: a logic bug no scanner flags; the owner-only route policy shows it.",
+         idor, [Expected("app.py", "SELECT id, name, notes, clinician_id FROM patients WHERE id = ?",
+                         "CWE-639", "high", "security", "Any logged-in user can read any "
+                         "patient's notes by changing the id; clinician_id is never checked.")]),
 ]
