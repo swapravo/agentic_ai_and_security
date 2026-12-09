@@ -47,7 +47,7 @@ python3.11 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env        # then fill in your key and model names
-# requirements.txt includes spaCy's en_core_web_lg (~400 MB) for Chapter 7's redaction
+# requirements.txt includes spaCy's en_core_web_md (~33 MB) for Chapter 7's redaction
 # and sentence-transformers (with PyTorch) for Chapter 8's local embeddings
 python scripts/make_target_repo.py   # builds work/target and work/seeds.json
 ```

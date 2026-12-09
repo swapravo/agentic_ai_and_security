@@ -9,7 +9,8 @@ Temporal activities that share the key. Nothing maps placeholders back:
 the original values are never logged, traced or returned.
 
 Detectors (merged, the longer span wins an overlap):
-- Presidio with spaCy (en_core_web_lg, or PRESIDIO_SPACY_MODEL): PERSON,
+- Presidio with spaCy (en_core_web_md, or PRESIDIO_SPACY_MODEL; the engine is
+  built with NlpEngineProvider in redact_detectors.analyzer()): PERSON,
   EMAIL_ADDRESS, PHONE_NUMBER and other defaults; plus this module's
   recognisers for the clinic's patient references (CLN-123456), API keys
   (known prefixes such as sk_live_, and a high-entropy check), and e-mail
@@ -29,7 +30,7 @@ parses. REDACT=1 by default; REDACT=0 switches redaction off. Choke points:
 llm.py (every request), telemetry.py (every exporter), redact_logging.py
 (every log record) and review.py (the report).
 
-    pip install -r requirements.txt     # presidio-analyzer, presidio-anonymizer, en_core_web_lg
+    pip install -r requirements.txt     # presidio-analyzer, presidio-anonymizer, en_core_web_md
 """
 
 from __future__ import annotations

@@ -29,6 +29,7 @@ CANDIDATE = re.compile(r"[A-Za-z0-9_\-+/]{24,}={0,2}")  # "=" only as base64 pad
 NAME_SHAPE = re.compile(r"[A-Z][a-z'-]+(?:\.? [A-Z][a-z'.-]*)*")
 NAME_IN_QUOTES = re.compile(r"""["']([A-Z][a-z]+(?: [A-Z][a-z'-]+){1,2})["']""")
 THRESHOLD = 0.4
+SPACY_MODEL = "en_core_web_md"  # PRESIDIO_SPACY_MODEL overrides it
 _analyzer = None
 _openmed_loader = None
 
@@ -73,7 +74,9 @@ def analyzer():
         # network (egress allow list, read-only image): use the bundled snapshot.
         import tldextract
         tldextract.extract = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None)
-        model = os.environ.get("PRESIDIO_SPACY_MODEL", "en_core_web_lg")
+        # NlpEngineProvider builds the spaCy engine Presidio uses. The medium model is
+        # a twelfth of the large one's size and finds the same kinds of entity here.
+        model = os.environ.get("PRESIDIO_SPACY_MODEL", SPACY_MODEL)
         try:
             nlp = NlpEngineProvider(nlp_configuration={
                 "nlp_engine_name": "spacy", "models": [{"lang_code": "en", "model_name": model}]}).create_engine()
